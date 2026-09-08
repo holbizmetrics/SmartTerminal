@@ -291,6 +291,42 @@ repo, and deliberately excluded from the sweep's own score.)*
 wiring). Flagged by PCLA's structure-drift instrument 2026-07-29. Not urgent; take one slice when
 next editing that method, never as a standalone rewrite.
 
+## External review (2026-09-08) — ranked next work + the on-device verification debt, counted
+
+Source: GPT Astra Light (codex) review, operator-relayed 2026-09-08; verbatim copy banked in PCLA
+`.prometheus/reports/2026-09-08-astra-light-smartterminal-review.md` (courier row 380). Reviewer's
+own scope: code + this roadmap, **not run on a device**. Tip at review: `d371f85`. Folded in here
+per this file's own convention (the S-series above) so the next SmartTerminal session starts from
+the ranked list with its source instead of re-deriving it.
+
+| # | Reviewer priority | Maps to | State at `d371f85` |
+|---|---|---|---|
+| 1 | Verify the latest input / focus / viewport fixes on-device | V1–V3 below | 3 commit-groups built laptop-side, **0 verified on a device** |
+| 2 | Keep the agent's pending question visible while answering | S1 | open, no commit; candidate fix named (pin/echo the prompt above the input line) |
+| 3 | Export the authoritative transcript, not the scrollback | P4 | open, no commit |
+| 4 | Native secret entry, never through the agent conversation | P3 | open, no commit; evidence n=3 |
+| 5 | Distinguish working / waiting / finished / terminated | S2 residual | open, no commit (`96f6741` fixed the teardown only) |
+| — | Explicit prose / exact-input switch (reviewer's architecture note) | NEW | no roadmap entry before this section; decision owed: adopt as a P-item or drop with a reason |
+
+**On-device verification debt — the countable set behind priority 1.** Each line is discharged
+only by a device + date line written next to it; a commit alone never discharges one.
+
+- **V1 — 2026-07-28 daily-annoyance batch (a)–(i):** `046c8c8`, `3ea42d6`, `2821452`, `4681f23`.
+  Laptop-built green. Check = the (a)–(h) checklist in that decision-log entry. **UNVERIFIED on device.**
+- **V2 — 2026-07-29 margin-aware child measure `5bde5b2`.** Decidable check already named in the
+  log: `printf '\033[999;1H'; echo LASTROW` visible at the bottom edge, and `stty size` reporting
+  2–3 fewer rows than before. **UNVERIFIED on device.**
+- **V3 — 2026-08-16 foreground-service teardown fix `96f6741`.** Check: start a session, background
+  the app for over a minute, return — the notification must still be present and the shell alive.
+  **UNVERIFIED on device.**
+
+RECORD: reviewer priorities=5 mapped=5 · commit-groups awaiting device=3 · open-without-commit=4
+(S1, P4, P3, S2-residual) · new-unfiled=1 (prose/exact switch).
+
+*Counted 2026-09-08 by a PCLA session on the Lenovo TB-J606F tablet, which has neither the .NET
+toolchain nor the app installed — so this section counts the debt; it discharges none of it.
+Nothing here was verified against the app by that session.*
+
 ## Decision log
 
 - **2026-07-30 — The terminal was lying to the PTY about how many rows it had. Root-caused
