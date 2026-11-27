@@ -726,8 +726,8 @@
                     gfm: true
                 });
                 // Sanitize: allowlist-based — only keep known-safe elements and attributes
-                var tempDiv = document.createElement('div');
-                tempDiv.innerHTML = html;
+                // Parsed inert (row 517 defense in depth: no handler can fire before the allow-list runs).
+                var tempDiv = parseInertHtml(html);
                 var ALLOWED_TAGS = new Set([
                     'p','h1','h2','h3','h4','h5','h6','ul','ol','li','code','pre',
                     'em','strong','a','blockquote','table','thead','tbody','tr','th','td',
@@ -762,7 +762,7 @@
                     toRemove.forEach(function(n) { n.remove(); });
                 }
                 sanitizeNode(tempDiv);
-                element.innerHTML = tempDiv.innerHTML;
+                Array.from(tempDiv.childNodes).forEach(function(n) { element.appendChild(document.importNode(n, true)); });
 
                 // Process LaTeX inside Markdown if enabled
                 if (enableLatex && typeof katex !== 'undefined') {
@@ -927,19 +927,59 @@
             return true;
         }
 
-        function sanitizeSvgElement(svgEl) {
-            svgEl.querySelectorAll('script').forEach(function(el) { el.remove(); });
-            svgEl.querySelectorAll('*').forEach(function(el) {
-                Array.from(el.attributes).forEach(function(attr) {
-                    var n = attr.name.toLowerCase();
-                    var v = attr.value.trim().toLowerCase();
-                    if (n.indexOf('on') === 0) el.removeAttribute(attr.name);
-                    if ((n === 'href' || n === 'xlink:href') && v.indexOf('javascript:') === 0) {
-                        el.removeAttribute(attr.name);
-                    }
-                });
+        // BEGIN untrusted-markup -- terminal output is untrusted (PCLA courier row 517; Codex review 2026-11-08).
+        // It is parsed into an INERT document (DOMParser: no script runs, no resource loads, no handler fires), cleaned
+        // there by an allow-list that INCLUDES the root element, and only then moved into this page. The old path
+        // (innerHTML into a div of this page) let an <img onerror> beside the <svg> run with zero clicks, skipped the
+        // root <svg>'s own attributes, and missed a tab-obfuscated "jav&#x09;ascript:" href.
+        // Tests: tools/tests/osc1338_xss_test.cjs (runs this exact code in headless Chromium).
+        var SVG_ALLOWED_ELEMENTS = new Set([
+            'svg','g','path','rect','circle','ellipse','line','polyline','polygon','text','tspan','textpath',
+            'defs','lineargradient','radialgradient','stop','clippath','mask','pattern','symbol','use','marker',
+            'title','desc','image','style','a','foreignobject',
+            // HTML that mermaid puts inside <foreignObject> labels
+            'div','span','p','br','b','i','strong','em','code','pre'
+        ]);
+
+        function parseInertHtml(markup) {
+            return new DOMParser().parseFromString(String(markup), 'text/html').body;
+        }
+
+        function safeUrlAttr(elName, value) {
+            var v = String(value).replace(/[\x00-\x20]/g, '').toLowerCase();   // browsers ignore these inside URLs
+            if (v.charAt(0) === '#') return true;                              // in-document references only
+            return elName === 'image' && v.indexOf('data:image/') === 0 && v.indexOf('data:image/svg') !== 0;
+        }
+
+        function sanitizeSvgTree(el) {
+            Array.from(el.children).forEach(function(child) {
+                if (!SVG_ALLOWED_ELEMENTS.has(child.localName.toLowerCase())) child.remove();
+                else sanitizeSvgTree(child);
+            });
+            var name = el.localName.toLowerCase();
+            Array.from(el.attributes).forEach(function(attr) {
+                var n = attr.name.toLowerCase();
+                var v = String(attr.value).replace(/[\x00-\x20]/g, '').toLowerCase();
+                if (n.indexOf('on') === 0 || v.indexOf('javascript:') !== -1) el.removeAttribute(attr.name);
+                else if ((n === 'href' || n === 'xlink:href' || n === 'src') && !safeUrlAttr(name, attr.value)) {
+                    el.removeAttribute(attr.name);
+                }
             });
         }
+
+        // Kept under its old name for callers; now cleans the ROOT as well as every descendant.
+        function sanitizeSvgElement(svgEl) {
+            sanitizeSvgTree(svgEl);
+        }
+
+        // Untrusted SVG markup -> a cleaned <svg> node owned by this page, or null if there is no <svg>.
+        function adoptSafeSvg(markup) {
+            var svg = parseInertHtml(markup).querySelector('svg');
+            if (!svg) return null;
+            sanitizeSvgElement(svg);
+            return document.importNode(svg, true);
+        }
+        // END untrusted-markup
 
         function createMediaOverlay(sourceForCopy) {
             var element = document.createElement('div');
@@ -986,11 +1026,8 @@
             var id = 'st-mermaid-' + mermaidCounter;
             try {
                 mermaid.render(id, src).then(function(result) {
-                    var temp = document.createElement('div');
-                    temp.innerHTML = result.svg;
-                    var svg = temp.querySelector('svg');
+                    var svg = adoptSafeSvg(result.svg);
                     if (svg) {
-                        sanitizeSvgElement(svg);
                         element.appendChild(svg);
                     } else {
                         element.textContent = '[mermaid: no SVG produced]';
@@ -1008,11 +1045,8 @@
 
         function renderSvgAtCursor(svgXml) {
             var element = createMediaOverlay(svgXml);
-            var temp = document.createElement('div');
-            temp.innerHTML = svgXml;
-            var svg = temp.querySelector('svg');
+            var svg = adoptSafeSvg(svgXml);
             if (svg) {
-                sanitizeSvgElement(svg);
                 element.appendChild(svg);
             } else {
                 element.textContent = '[invalid SVG payload]';
