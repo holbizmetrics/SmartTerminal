@@ -451,12 +451,23 @@
          * Write shell output to the terminal.
          * Called from C#: webView.EvaluateJavaScriptAsync("termWrite('...')")
          */
+        /**
+         * The ONE way this page turns base64 into text: the bytes are UTF-8.
+         * atob() alone returns one char per BYTE (Latin-1), so 'Grüße →' arrives as 'GrÃ¼Ãe â'
+         * (PCLA courier row 518). Invalid UTF-8 becomes U+FFFD instead of throwing, so one bad
+         * byte cannot drop a whole chunk. Used by termWrite, termPaste and OSC 1337/1338.
+         */
+        function decodeBase64Utf8(base64Data) {
+            var bin = atob(base64Data);
+            var bytes = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            return new TextDecoder('utf-8').decode(bytes);
+        }
+
         function termWrite(base64Data) {
             if (!term) return;
             try {
-                // Decode base64 as UTF-8 (atob alone yields Latin-1, mangling
-                // multi-byte chars like em-dash, arrows, emoji, non-Latin scripts).
-                const text = decodeURIComponent(escape(atob(base64Data)));
+                const text = decodeBase64Utf8(base64Data);
                 term.write(text);
             } catch (e) {
                 console.error('termWrite error:', e);
@@ -593,37 +604,7 @@
 
             // Register OSC 1337 handler for LaTeX and Markdown
             term.parser.registerOscHandler(1337, function(data) {
-                var params = {};
-                data.split(';').forEach(function(part) {
-                    var eq = part.indexOf('=');
-                    if (eq !== -1) {
-                        params[part.substring(0, eq).trim()] = part.substring(eq + 1);
-                    }
-                });
-
-                // Size limit: reject payloads > 64KB
-                var payload = params.latex || params.markdown;
-                if (!payload) return false;
-                if (payload.length > 65536) {
-                    console.warn('SmartTerminal: Rich payload too large, ignoring');
-                    return true;
-                }
-
-                try {
-                    if (params.markdown) {
-                        var mdSource = atob(params.markdown);
-                        var enableLatex = params.latex === '1' || params.latex === 'true';
-                        renderMarkdownAtCursor(mdSource, enableLatex);
-                    } else if (params.latex) {
-                        var latexSource = atob(params.latex);
-                        var mode = params.mode || 'inline';
-                        renderLatexAtCursor(latexSource, mode);
-                    }
-                } catch (e) {
-                    console.error('SmartTerminal OSC parse error:', e);
-                }
-
-                return true;
+                return handleOsc1337(data);
             });
 
             // Click-to-copy on rich overlays
@@ -876,6 +857,42 @@
             });
         }
 
+        // --- OSC 1337: LaTeX and Markdown ---
+
+        function handleOsc1337(data) {
+            var params = {};
+            data.split(';').forEach(function(part) {
+                var eq = part.indexOf('=');
+                if (eq !== -1) {
+                    params[part.substring(0, eq).trim()] = part.substring(eq + 1);
+                }
+            });
+
+            // Size limit: reject payloads > 64KB
+            var payload = params.latex || params.markdown;
+            if (!payload) return false;
+            if (payload.length > 65536) {
+                console.warn('SmartTerminal: Rich payload too large, ignoring');
+                return true;
+            }
+
+            try {
+                if (params.markdown) {
+                    var mdSource = decodeBase64Utf8(params.markdown);
+                    var enableLatex = params.latex === '1' || params.latex === 'true';
+                    renderMarkdownAtCursor(mdSource, enableLatex);
+                } else if (params.latex) {
+                    var latexSource = decodeBase64Utf8(params.latex);
+                    var mode = params.mode || 'inline';
+                    renderLatexAtCursor(latexSource, mode);
+                }
+            } catch (e) {
+                console.error('SmartTerminal OSC parse error:', e);
+            }
+
+            return true;
+        }
+
         // --- OSC 1338: inline media (mermaid, svg, audio, image) ---
 
         var OSC1338_LIMITS = { mermaid: 65536, svg: 262144, audio: 4194304, image: 2097152 };
@@ -908,10 +925,10 @@
             try {
                 switch (type) {
                     case 'mermaid':
-                        renderMermaidAtCursor(atob(b64));
+                        renderMermaidAtCursor(decodeBase64Utf8(b64));
                         break;
                     case 'svg':
-                        renderSvgAtCursor(atob(b64));
+                        renderSvgAtCursor(decodeBase64Utf8(b64));
                         break;
                     case 'audio':
                         renderAudioAtCursor(b64, params.mime || 'audio/mpeg');
@@ -1111,7 +1128,7 @@
         function termPaste(base64Data) {
             if (!term) return;
             try {
-                var text = decodeURIComponent(escape(atob(base64Data)));
+                var text = decodeBase64Utf8(base64Data);
                 // Bracket the paste for apps that support it
                 term.paste(text);
             } catch (e) {
