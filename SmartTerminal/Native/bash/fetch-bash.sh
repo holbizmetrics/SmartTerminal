@@ -96,12 +96,14 @@ EOF
   cp "$USR/bin/bash" "$ABI/libbash.so"
   for lib in "${LIBS[@]}"; do cp "$USR/lib/$lib" "$ABI/"; done
 
-  # Silence the login-shell warning. pty.c execs the shell as `bash -l`, and this
-  # bash has /data/data/com.termux/files/usr/etc/profile compiled in as SYS_PROFILE.
+  # Silence the login-shell warning. Whenever this bash starts as a login shell
+  # (`bash -l`), it reads SYS_PROFILE, compiled in as /data/data/com.termux/files/usr/etc/profile.
+  # (Correction 2026-12-02: the terminal's own pty runs /system/bin/sh -- TerminalPage.FindShell
+  # -- not this bash; this bash is the one Claude Code's Bash tool runs. Whether that tool starts
+  # it as a login shell was not checked, so where the warning shows is unverified.)
   # That path belongs to another app, so opening it returns EACCES and bash prints
   # "...: Permission denied" as the first line of every terminal session. It is only
-  # cosmetic (bash continues, rc=0, device-verified) but it is alarming and it is on
-  # screen constantly. Rewriting the literal to an equal-length path that does not
+  # cosmetic (bash continues, rc=0, device-verified) but it is alarming. Rewriting the literal to an equal-length path that does not
   # exist turns EACCES into ENOENT, which bash skips silently — and unlike passing
   # --noprofile it leaves the user's ~/.bash_profile and ~/.profile working.
   python3 patch-bash-profile.py "$ABI/libbash.so"

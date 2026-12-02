@@ -3,14 +3,16 @@
 
 Why (ROADMAP Job B, device-verified 2026-12-02): Native/bash ships Termux's bash, which has
 SYS_PROFILE compiled in as '/data/data/com.termux/files/usr/etc/profile'. That is another app's
-private 0700 directory, so opening it returns EACCES -- and pty.c execs the shell as `bash -l`
-(execlp(shell, shell, "-l", NULL)), which reads SYS_PROFILE. Result, on every single terminal
-session, as the first line on screen:
+private 0700 directory, so opening it returns EACCES, and a login bash (`bash -l`) reads
+SYS_PROFILE. Result, whenever this bash starts as a login shell:
 
     .../bash: /data/data/com.termux/files/usr/etc/profile: Permission denied
 
-It is cosmetic -- bash continues and exits 0 -- but it is permanently on screen and it looks like
-a broken install.
+It is cosmetic -- bash continues and exits 0 -- but it looks like a broken install.
+(Correction 2026-12-02, linux-claude-5534b575: the terminal's own pty runs /system/bin/sh --
+TerminalPage.FindShell -- not this bash, so it is NOT the first line of every terminal session as
+first written. This bash is the one Claude Code's Bash tool runs; whether it starts it as a login
+shell was not checked.)
 
 Fix: rewrite the literal IN PLACE to an equal-length path that does NOT exist. bash distinguishes
 the two cases: a startup file that is FORBIDDEN (EACCES) warns, one that is ABSENT (ENOENT) is

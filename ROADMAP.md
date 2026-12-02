@@ -268,10 +268,20 @@ closed). **Still owed:** (1) the patched libnode.so inside a built APK -- the li
 `python3 patch-node-shell.py <abi>/libnode.so` on an already-fetched one); (2) on that build, a
 settings.json SessionStart hook actually runs. The 20 other Termux-prefix strings were left
 untouched on purpose (counted, not audited).
-**Bionic bash: not started.** Assigned to phone-claude (bus `841736d5`, Job B), which has the working
-Termux bionic bash at ~/opt/termux and will read its NEEDED/RUNPATH there; it cannot push to this repo,
-so the files come over the bus and are committed to `claude/gallant-bell-fkOdm`. Phone-claude's advice:
-ship F1 and bionic bash together (the bash swap's per-launch re-apply hook only runs once F1 is in).
+**Bionic bash: written + device-tested 2026-12-02** (phone-claude, bus `b0482bfa`, committed verbatim as
+`d0029b4`; packaging fix in the next commit). `fetch-bash.sh` now fetches Termux bash 5.3.20 + readline,
+ncurses, libiconv, libandroid-support (closure by toybox `readelf -d` AND the index Depends) as APK-legal
+lib*.so; `NodeRuntimeService.SonameLinks` gains libreadline.so.8 and libncursesw.so.6; the unreachable
+Termux DT_RUNPATH needs no patchelf (RUNPATH is searched after LD_LIBRARY_PATH). `patch-bash-profile.py`
+rewrites the compiled-in Termux /etc/profile to an equal-length absent path (EACCES warning -> silent
+ENOENT; keeps ~/.bash_profile working, unlike --noprofile). Device acceptance under that bash: `echo hi |
+cat`, `command -v node`, bare `node -v`, multi-stage pipe + substitution -- all pass. **Caveats:** the
+phone ran it against its own ~/opt/termux libs, NOT from an APK -- and the .csproj bundled only
+libbash.so, so the libs would never have shipped; fixed to bundle `Native/bash/<abi>/*.so` (+ an x86_64
+group). The phone's "first line of every terminal session" rationale was wrong: the terminal pty runs
+/system/bin/sh (TerminalPage.FindShell); this bash is Claude Code's. **Still owed, together with F1:**
+one APK build with both fetch scripts re-run, then on device: a SessionStart hook fires, and the Bash
+tool's `echo hi | cat` works with no hand-swap.
 
 **F2 — the app re-creates `files/bin/bash` as a symlink to libbash.so on every launch**,
 overwriting the bionic replacement, so it must be re-applied per session — by a hook, which
