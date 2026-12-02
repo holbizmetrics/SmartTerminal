@@ -62,12 +62,17 @@
     <AndroidNativeLibrary Include="Native\browser-opener\arm64-v8a\libbrowseropener.so" Abi="arm64-v8a" />
   </ItemGroup>
 
-  <!-- Static bash (robxu9/bash-static, musl): Claude Code's shell detection only accepts a
-       shell whose path string contains "bash"/"zsh" — mksh never qualifies. NodeRuntimeService
-       symlinks files/bin/bash -> this and sets SHELL. Fetched by Native/bash/fetch-bash.sh;
-       payload gitignored. See ROADMAP 2026-07-07. -->
+  <!-- Bash (Termux BIONIC build since 2026-12-02; the static-musl one died with SIGSYS under
+       seccomp): Claude Code's shell detection only accepts a shell whose path string contains
+       "bash"/"zsh" — mksh never qualifies. NodeRuntimeService symlinks files/bin/bash -> libbash.so
+       and sets SHELL. Bionic bash NEEDS libreadline/libncursesw/libiconv/libandroid-support, which
+       fetch-bash.sh lays down beside it, so bundle *.so (libbash.so alone would not start).
+       Fetched by Native/bash/fetch-bash.sh; payload gitignored. See ROADMAP F1 / Job B. -->
   <ItemGroup Condition="Exists('Native\bash\arm64-v8a\libbash.so')">
-    <AndroidNativeLibrary Include="Native\bash\arm64-v8a\libbash.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="Native\bash\arm64-v8a\*.so" Abi="arm64-v8a" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('Native\bash\x86_64\libbash.so')">
+    <AndroidNativeLibrary Include="Native\bash\x86_64\*.so" Abi="x86_64" />
   </ItemGroup>
 
   <!-- Static ripgrep (microsoft/ripgrep-prebuilt, aarch64-musl): Claude Code's search tools.

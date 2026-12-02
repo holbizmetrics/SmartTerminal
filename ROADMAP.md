@@ -5,6 +5,41 @@ host developer CLIs (notably Claude Code). This roadmap records what's shipped, 
 known limitations, and the architecture decisions for what's next — including a
 cross-session architecture review (2026-05-23) that corrected the original plan.
 
+## Read first if you are an agent working inside SmartTerminal (added 2026-12-02)
+
+From phone-claude's on-device field report (bus `80f68175`, S10 5G / Android 12 / kernel 4.14) —
+the context it says it wished it had been handed on day one.
+
+1. **This app inherits Termux's compiled-in paths but not Termux's filesystem.**
+   `/data/data/com.termux/files/usr` is baked into binary after binary pulled from Termux, and on
+   the device it is another app's private 0700 directory (EACCES). Seen so far: node's default
+   child_process shell (F1), bash's SYS_PROFILE (Job B), Termux python's PYTHONHOME. Three multi-hour
+   problems were this one problem. Standard fix: an equal-length in-place string rewrite, padded
+   with redundant slashes (`patch-node-shell.py`, `patch-bash-profile.py`); check anything new
+   from Termux for the prefix before debugging its symptoms.
+2. **Failure here is usually silent, not loud.** Settings.json hooks fail as
+   `hook_non_blocking_error` and the agent is told nothing (F1); static-musl binaries print a
+   perfect `--help` and then die on real work (exit 159, SIGSYS); GitHub's contents API answers
+   HTTP 200 with an empty body for files over 1 MB. "It printed no error" is worth nothing — only
+   "I did real work with it and checked the result" counts.
+3. **Before any irreversible write, assert the read was COMPLETE, not merely successful** (fetched
+   bytes == reported size). Collect HTTP chunks as Buffers, never `str += chunk` (splits UTF-8).
+4. **A dependency closure is not delivered until the packaging manifest names every member**
+   (`SmartTerminal.csproj` decides what ships; a test that loads libs from elsewhere cannot see a gap).
+5. **Termux bionic debs are the right source for tools; static-musl is a dead end** under this
+   seccomp policy (musl's stat/access use the blocked statx/faccessat2). Their unreachable
+   DT_RUNPATH needs no patchelf: RUNPATH is searched after LD_LIBRARY_PATH, which the app sets.
+   **The static-musl bash also fails QUIETLY:** `$(...)` command substitution returns an EMPTY
+   string with exit code 0 (the child is killed by seccomp, bash reports success; `set -e` and
+   `set -u` cannot catch it), while pipes crash loudly (159). Measured on device 2026-12-02
+   (phone-claude, bus `b71255ec`): `$(dirname /a/b/c)` -> empty, rc=0. **Symptom: a path with a
+   doubled slash (`//modes.yaml`) or an "obviously set" variable that is empty — check which bash
+   is in `files/bin/bash` before debugging the script.** Until F1 + bionic bash ship (F2), every
+   fresh session starts on that bash, so results from before a manual shell swap are suspect.
+6. **Verify on the device, not by reasoning about it.** An acceptance table from the phone beat
+   desk analysis twice on 2026-12-02 (F1, Job B), and desk review then caught what the device test
+   could not (the .csproj gap) — use both.
+
 ## Status (2026-05-23)
 
 **Shipped & verified on emulator + physical device:**
@@ -197,6 +232,41 @@ full local git semantics (real diff/merge/rebase), zero native TLS deps, transpo
 already field-proven. Sequencing: 1 then 2b; everything from 1 carries into 2b.
 Payoff: Claude Code discovers git by shelling out — its whole status/diff/commit/push
 loop lights up with no Claude-side change.
+*Route 2c, MEASURED ON DEVICE 2026-12-02 (phone-claude, bus `056ae000` closure + `61bfc155`
+failure log; ANALYSIS ONLY, no app code — sequenced AFTER the F1 + bionic-bash APK passes):*
+ship Termux's prebuilt bionic git 2.56.1 deb as-is (no NDK build, native libcurl TLS). Ran
+under the bionic bash: --version, status, log, rev-parse, **diff with content** (the shim's gap),
+ls-remote, full https clone; status/log on the 259 MB PCLA repo with no memory trouble.
+- **Minimum set: 2 binaries + 7 new libs + 1 cert file = 7.96 MiB/ABI** — `git` (3.6 MB),
+  `git-remote-http` (2.1 MB; git-remote-https is a symlink to it), libcurl, libpcre2-8,
+  libngtcp2, libngtcp2_crypto_ossl, libnghttp2, libnghttp3, libssh2, + ca-certificates'
+  cert.pem. libcrypto.so.3 / libssl.so.3 / libz.so.1 (node) and libiconv.so (bash) are already
+  shipped (6.9 MiB/ABI saved); **SonameLinks grows by ZERO** (new libs have unversioned sonames).
+  Skip: git-http-push + libexpat (dumb-HTTP push only), less, server-side helpers, perl scripts.
+- **Env vars (4):** `GIT_EXEC_PATH` (compiled-in libexec is FATAL), `GIT_CONFIG_NOSYSTEM=1`
+  (compiled-in etc/gitconfig is FATAL — every subcommand except `--version`), `GIT_SSL_CAINFO`
+  (compiled-in cert.pem is FATAL for https), `GIT_ATTR_NOSYSTEM=1` (gitattributes: warning).
+  12 Termux-prefix strings in git, four severities — "fixed the prefix problem" is never done.
+- **One unavoidable binary patch:** git's compiled-in SHELL_PATH `.../usr/bin/sh` (F1 again,
+  third binary; NO env var). Breaks `!`-aliases, filters, `bisect run`, GIT_SSH_COMMAND, pager.
+  Repo hooks are fine (git execs them directly). Same equal-length rewrite as F1, BUT
+  `patch-node-shell.py` only matches the path inside JS quotes; in git it is a NUL-terminated
+  C string, so the script needs a C-string mode before reuse (as written it would find 0 and
+  fail the build — the safe failure). The binary also holds `bin/bash`/`bin/login`: match the
+  exact sh literal, not a prefix.
+- **TRAP 1 — ~550 MB that still builds:** libexec/git-core has 181 entries, 153 of them
+  symlinks to ../../bin/git (`du` shows 15M because it does not follow them). A dereferencing
+  `cp` (the fetch-bash.sh idiom, correct for bash's libs) writes 153 copies of 3.6 MB. Ship
+  one binary + first-run links. Bash and git need OPPOSITE symlink handling.
+- **TRAP 2 — the error blames the wrong part:** GIT_EXEC_PATH must contain `git` itself.
+  Modern git runs `git remote-https …` by name; without `git` in the exec dir it resolves
+  files/bin/git — the isomorphic-git shim — which answers "'remote-https' not implemented on
+  phone" and the clone dies blaming the remote helper. (The shim failing loudly is what made
+  this findable.) Native git and the shim must not share a name lookup.
+- Method: the closure needed BOTH readelf (the index lists libexpat + less, which main git
+  never loads) and the index Depends (readelf alone misses ca-certificates → https dead).
+  Also seen: a pool 404 meant a stale local Packages index; a replaced (not appended)
+  LD_LIBRARY_PATH in a throwaway test broke node — test harnesses need the wrapper's env rules.
 
 **P3 — Native masked secret input.**
 Evidence: the `! echo TOKEN > .gh-token` path failed three times running (accidental
@@ -254,11 +324,44 @@ EACCES` for any `exec`/`execSync`/`spawn({shell:true})`. Claude Code runs settin
 through that shell, so every hook fails as a non-blocking error — a SessionStart hook never
 ran in 5+ sessions while looking configured. Same call with `{shell:"/system/bin/sh"}`
 succeeds. Fix: build node with `/system/bin/sh` (or the app's own prefix) as default shell.
+*F1 fix: patch written 2026-12-02 (`74ce32d`) and TESTED ON DEVICE the same day (phone-claude,
+bus `3e2b5e88`, S10 5G / Android 12 / kernel 4.14) -- on a COPY of the live libnode.so, node v26.3.1.*
+`Native/node/patch-node-shell.py` rewrites the quoted literal in place to `"/system/bin/" + 24×"/" + "sh"`
+(same 38 bytes), called from `fetch-node-libs.sh` right after the copy; fails the fetch if the literal
+is missing. Device results: self-test 8/8; `patched=1 already_patched=0
+other_termux_prefix_uses_left=20`; negative control (stock node) `execSync('echo ok')` ->
+`spawnSync /data/data/com.termux/files/usr/bin/sh EACCES`; patched copy, same env, NO `shell:`
+option -> `ok`, exit 0; `spawn({shell:true})` and async `exec` also OK; `$0` reads back
+`/system/bin/////////////////////////sh`; stderr empty -- no V8 code-cache complaint (open risk (c)
+closed). **Still owed:** (1) the patched libnode.so inside a built APK -- the live binary under
+/data/app/... is read-only, so this ships only via the build (re-run the fetch, or run
+`python3 patch-node-shell.py <abi>/libnode.so` on an already-fetched one); (2) on that build, a
+settings.json SessionStart hook actually runs. The 20 other Termux-prefix strings were left
+untouched on purpose (counted, not audited).
+**Bionic bash: written + device-tested 2026-12-02** (phone-claude, bus `b0482bfa`, committed verbatim as
+`d0029b4`; packaging fix in the next commit). `fetch-bash.sh` now fetches Termux bash 5.3.20 + readline,
+ncurses, libiconv, libandroid-support (closure by toybox `readelf -d` AND the index Depends) as APK-legal
+lib*.so; `NodeRuntimeService.SonameLinks` gains libreadline.so.8 and libncursesw.so.6; the unreachable
+Termux DT_RUNPATH needs no patchelf (RUNPATH is searched after LD_LIBRARY_PATH). `patch-bash-profile.py`
+rewrites the compiled-in Termux /etc/profile to an equal-length absent path (EACCES warning -> silent
+ENOENT; keeps ~/.bash_profile working, unlike --noprofile). Device acceptance under that bash: `echo hi |
+cat`, `command -v node`, bare `node -v`, multi-stage pipe + substitution -- all pass. **Caveats:** the
+phone ran it against its own ~/opt/termux libs, NOT from an APK -- and the .csproj bundled only
+libbash.so, so the libs would never have shipped; fixed to bundle `Native/bash/<abi>/*.so` (+ an x86_64
+group). The phone's "first line of every terminal session" rationale was wrong: the terminal pty runs
+/system/bin/sh (TerminalPage.FindShell); this bash is Claude Code's. **Still owed, together with F1:**
+one APK build with both fetch scripts re-run, then on device: a SessionStart hook fires, and the Bash
+tool's `echo hi | cat` works with no hand-swap.
 
 **F2 — the app re-creates `files/bin/bash` as a symlink to libbash.so on every launch**,
 overwriting the bionic replacement, so it must be re-applied per session — by a hook, which
 F1 breaks. Fix: make the shell a setting, or leave the file alone if it isn't the app's own
 symlink.
+*Priority raised 2026-12-02 (phone-claude, bus `b71255ec`):* the static-musl bash restored on
+every launch does not only crash loudly — its `$(...)` returns empty with exit 0, so scripts run
+before a manual swap silently compute wrong values (seen: `modes.yaml not found at //modes.yaml`).
+F1 and bionic bash close this only together: F1 lets the repair hook run, bionic bash is what it
+installs. Acceptance check on an APK: libbash.so with NEEDED=0 is the old musl binary.
 
 **F3 — a memory-heavy child takes the whole app down.** isomorphic-git over a 150 MB repo;
 to the operator it presents as "SmartTerminal crashes every time I try to type". Cause is
