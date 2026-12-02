@@ -790,30 +790,36 @@ internal class SmartInputConnection : BaseInputConnection
 {
     private readonly Action<string> _onInput;
 
-    // Live composing state. Characters are emitted AS TYPED (delta against the
-    // previous composing region), not held until commit — a terminal must echo
-    // per keystroke, and holding meant you couldn't see what you were typing.
-    private string _composing = "";
-
-    // How many leading characters of _composing were ADOPTED rather than sent.
-    // The IME restores composing regions we never typed here — from another app
-    // ("wireless" from the Settings search) or from an earlier word in this one
-    // ("lsmoc"). Typing grows a word ONE character at a time from empty, so a
-    // multi-character region appearing where our record is empty was not typed:
-    // adopt it as baseline. (A timing window was tried first and failed — the
-    // restore can arrive minutes after binding, when typing resumes.)
-    private int _adoptedLen;
-
-    // Composition ended, but _composing still records what was ALREADY echoed.
-    // Samsung's keyboard follows finishComposingText() with commitText(sameWord);
-    // forgetting the echo at finish-time made that commit look like new text and
-    // typed every word twice. Keep the record, mark the region closed.
-    private bool _regionClosed;
+    // All the text logic (which characters to send, which to hold, which are repeats)
+    // lives in ImeTextReconciler, which has no Android types and is replayed against
+    // recorded keyboard traces in tools/tests/ImeReplay. This class only translates
+    // Android's callbacks into it. Change the rules there, and add the trace as a test.
+    private readonly SmartTerminal.Input.ImeTextReconciler _reconciler;
 
     public SmartInputConnection(global::Android.Views.View targetView, bool fullEditor, Action<string> onInput)
         : base(targetView, fullEditor)
     {
+#if DEBUG
+        // Trace what is actually SENT to the shell, so a trace shows calls and effect together.
+        _onInput = sent =>
+        {
+            global::Android.Util.Log.Debug("STIME", $"  -> sent [{sent.Replace("\x7f", "<BS>").Replace("\r", "<CR>")}]");
+            onInput(sent);
+        };
+#else
         _onInput = onInput;
+#endif
+        _reconciler = new SmartTerminal.Input.ImeTextReconciler(_onInput);
+    }
+
+    // Trace of what the keyboard actually calls, in order (logcat tag STIME, Debug builds only):
+    //   adb logcat -s STIME:D
+    // Keyboard fixes here used to be written against an ASSUMED call sequence; this prints
+    // the real one, in the form the replay test takes.
+    [System.Diagnostics.Conditional("DEBUG")]
+    private void ImeTrace(string call, string? text)
+    {
+        global::Android.Util.Log.Debug("STIME", $"{call} text=[{text}] {_reconciler.Describe()}");
     }
 
     /// <summary>
@@ -822,81 +828,17 @@ internal class SmartInputConnection : BaseInputConnection
     /// </summary>
     public override bool CommitText(Java.Lang.ICharSequence? text, int newCursorPosition)
     {
-        var s = text?.ToString() ?? "";
-
-        if (_regionClosed)
-        {
-            // Re-commit of a word we already echoed live. Append-only: the region
-            // is closed, so the shell may already have ACTED on those bytes and
-            // backspacing them would corrupt real state. Send only what is new.
-            if (s.Length > _composing.Length && s.StartsWith(_composing, StringComparison.Ordinal))
-                _onInput(s.Substring(_composing.Length));
-            else if (_composing.Length == 0 && s.Length > 0)
-                _onInput(s);
-        }
-        else if (_adoptedLen > 0 && _adoptedLen == _composing.Length &&
-                 s.StartsWith(_composing, StringComparison.Ordinal))
-        {
-            // The whole region was adopted and NOTHING was typed on top of it,
-            // yet the IME is finalising it — so it was real input after all
-            // (swipe/gesture typing delivers a word in one piece). Release it.
-            _onInput(s);
-        }
-        else
-        {
-            // Region was open: reconcile against what we already emitted.
-            EmitDelta(s);
-        }
-
-        // The committed text stays on record as "already echoed", and the region
-        // counts as closed. Clearing it here was the carry-over bug: the IME
-        // re-opens the next word carrying the committed one ("ls" -> "lsm"), and
-        // with an empty record that reads as brand-new text ("lsmoc").
-        _composing = s;
-        _adoptedLen = 0;
-        _regionClosed = true;
+        var committed = text?.ToString() ?? "";
+        ImeTrace("commitText", committed);
+        _reconciler.CommitText(committed);
         return true;
     }
 
-    /// <summary>
-    /// Composition ends (Enter, an extra key, focus change). Everything typed was
-    /// already echoed keystroke-by-keystroke, so nothing is flushed here — but the
-    /// record of WHAT was echoed is kept, so a following commit of the same word
-    /// can be recognised as a duplicate instead of typed again.
-    /// </summary>
     public override bool FinishComposingText()
     {
-        _regionClosed = true;
+        ImeTrace("finishComposingText", null);
+        _reconciler.FinishComposingText();
         return base.FinishComposingText();
-    }
-
-    /// <summary>
-    /// Send only what CHANGED between the previous composing region and the new
-    /// one: backspaces for the revised tail (autocorrect rewriting a word), then
-    /// the new characters. This is what makes typing appear live in the terminal
-    /// instead of materializing at Enter.
-    /// </summary>
-    private void EmitDelta(string next)
-    {
-        var prev = _composing;
-        _composing = next;
-
-        if (prev == next) return;
-
-        int common = 0;
-        while (common < prev.Length && common < next.Length && prev[common] == next[common])
-            common++;
-
-        // Never backspace over ADOPTED characters — they were never transmitted,
-        // so an erase there would eat real terminal content instead.
-        int eraseFrom = Math.Max(common, _adoptedLen);
-        for (int i = eraseFrom; i < prev.Length; i++)
-            _onInput("\x7f");                      // erase what the IME revised away
-
-        if (next.Length > common)
-            _onInput(next.Substring(common));      // ...and type what replaced it
-
-        _adoptedLen = Math.Min(_adoptedLen, common);
     }
 
     /// <summary>
@@ -904,14 +846,11 @@ internal class SmartInputConnection : BaseInputConnection
     /// </summary>
     public override bool SendKeyEvent(KeyEvent? e)
     {
-        // A raw key arriving mid-composition (some keyboards send Enter/Tab
-        // without finishing composition first): the word is already echoed, so
-        // CLOSE the region but keep the record — a commit of that same word
-        // often follows, and forgetting here is what typed every word twice.
-        if (e?.Action == KeyEventActions.Down && _composing.Length > 0 &&
-            (e.KeyCode == Keycode.Enter || e.KeyCode == Keycode.Tab))
+        if (e?.Action == KeyEventActions.Down)
         {
-            _regionClosed = true;
+            ImeTrace("sendKeyEvent", e.KeyCode.ToString());
+            if (e.KeyCode == Keycode.Enter || e.KeyCode == Keycode.Tab)
+                _reconciler.NoteLineKey();
         }
         if (TranslateKeyEvent(e, _onInput))
             return true;
@@ -1001,51 +940,54 @@ internal class SmartInputConnection : BaseInputConnection
     /// </summary>
     public override bool SetComposingText(Java.Lang.ICharSequence? text, int newCursorPosition)
     {
-        var s = text?.ToString() ?? "";
-
-        if (_regionClosed)
-        {
-            _regionClosed = false;
-            // The IME keeps its OWN model of the field (ours is deliberately
-            // empty), so when a new word starts it may re-open the region with
-            // the PREVIOUS word still in it: after "ls"+Enter, typing "moc"
-            // arrives as "lsm" -> "lsmo" -> "lsmoc" and the shell saw "lsmoc".
-            // If the region still carries text we already echoed, keep it as the
-            // baseline and emit only the tail; otherwise it is a genuinely new
-            // word and the record starts clean.
-            if (_composing.Length == 0 || !s.StartsWith(_composing, StringComparison.Ordinal))
-            {
-                _composing = "";
-                _adoptedLen = 0;
-            }
-        }
-
-        // Nothing on record + a whole word arriving at once = not typed here
-        // (see _adoptedLen). Adopt it silently; if it turns out to be real input
-        // (swipe/gesture typing sends the word whole), CommitText releases it.
-        if (_composing.Length == 0 && s.Length > 1)
-        {
-            _composing = s;
-            _adoptedLen = s.Length;
-            return true;
-        }
-
-        EmitDelta(s);
+        var composing = text?.ToString() ?? "";
+        ImeTrace("setComposingText", composing);
+        _reconciler.SetComposingText(composing);
         return true;
     }
 
     public override bool DeleteSurroundingText(int beforeLength, int afterLength)
     {
-        // Backspace from soft keyboard. Only when NO composing region is open:
-        // inside a composition the IME signals deletion by sending a shorter
-        // SetComposingText, and EmitDelta already issues the erase — handling
-        // both would delete twice per keypress.
-        if (_composing.Length == 0 && beforeLength > 0)
-        {
-            for (int i = 0; i < beforeLength; i++)
-                _onInput("\x7f");
-        }
+        ImeTrace("deleteSurroundingText", beforeLength + "/" + afterLength);
+        _reconciler.DeleteSurroundingText(beforeLength);
         return true;
     }
+
+    // --- Answering the keyboard's questions about the field -------------------------
+    //
+    // A predictive keyboard asks "what text do you hold, and where is the cursor?" when
+    // it attaches. BaseInputConnection answers that with null. SwiftKey then logs
+    // "could not obtain extracted text / onStartInput event aborted" (read off the phone
+    // 2026-12-02) and drops to a letter-by-letter mode with no prediction bar and no
+    // swipe. So answer, and answer consistently everywhere: the field holds the word
+    // being composed and nothing else.
+
+    public override ExtractedText? GetExtractedText(ExtractedTextRequest? request, GetTextFlags flags)
+    {
+        var fieldText = _reconciler.FieldText;
+        return new ExtractedText
+        {
+            Text = new Java.Lang.String(fieldText),
+            StartOffset = 0,
+            PartialStartOffset = -1,
+            PartialEndOffset = -1,
+            SelectionStart = fieldText.Length,
+            SelectionEnd = fieldText.Length,
+            Flags = 0,
+        };
+    }
+
+    public override Java.Lang.ICharSequence? GetTextBeforeCursorFormatted(int length, GetTextFlags flags)
+    {
+        var fieldText = _reconciler.FieldText;
+        var visible = fieldText.Length > length ? fieldText.Substring(fieldText.Length - length) : fieldText;
+        return new Java.Lang.String(visible);
+    }
+
+    public override Java.Lang.ICharSequence? GetTextAfterCursorFormatted(int length, GetTextFlags flags)
+        => new Java.Lang.String("");
+
+    public override Java.Lang.ICharSequence? GetSelectedTextFormatted(GetTextFlags flags)
+        => null;
 }
 #endif
