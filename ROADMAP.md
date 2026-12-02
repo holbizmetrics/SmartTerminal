@@ -232,6 +232,41 @@ full local git semantics (real diff/merge/rebase), zero native TLS deps, transpo
 already field-proven. Sequencing: 1 then 2b; everything from 1 carries into 2b.
 Payoff: Claude Code discovers git by shelling out — its whole status/diff/commit/push
 loop lights up with no Claude-side change.
+*Route 2c, MEASURED ON DEVICE 2026-12-02 (phone-claude, bus `056ae000` closure + `61bfc155`
+failure log; ANALYSIS ONLY, no app code — sequenced AFTER the F1 + bionic-bash APK passes):*
+ship Termux's prebuilt bionic git 2.56.1 deb as-is (no NDK build, native libcurl TLS). Ran
+under the bionic bash: --version, status, log, rev-parse, **diff with content** (the shim's gap),
+ls-remote, full https clone; status/log on the 259 MB PCLA repo with no memory trouble.
+- **Minimum set: 2 binaries + 7 new libs + 1 cert file = 7.96 MiB/ABI** — `git` (3.6 MB),
+  `git-remote-http` (2.1 MB; git-remote-https is a symlink to it), libcurl, libpcre2-8,
+  libngtcp2, libngtcp2_crypto_ossl, libnghttp2, libnghttp3, libssh2, + ca-certificates'
+  cert.pem. libcrypto.so.3 / libssl.so.3 / libz.so.1 (node) and libiconv.so (bash) are already
+  shipped (6.9 MiB/ABI saved); **SonameLinks grows by ZERO** (new libs have unversioned sonames).
+  Skip: git-http-push + libexpat (dumb-HTTP push only), less, server-side helpers, perl scripts.
+- **Env vars (4):** `GIT_EXEC_PATH` (compiled-in libexec is FATAL), `GIT_CONFIG_NOSYSTEM=1`
+  (compiled-in etc/gitconfig is FATAL — every subcommand except `--version`), `GIT_SSL_CAINFO`
+  (compiled-in cert.pem is FATAL for https), `GIT_ATTR_NOSYSTEM=1` (gitattributes: warning).
+  12 Termux-prefix strings in git, four severities — "fixed the prefix problem" is never done.
+- **One unavoidable binary patch:** git's compiled-in SHELL_PATH `.../usr/bin/sh` (F1 again,
+  third binary; NO env var). Breaks `!`-aliases, filters, `bisect run`, GIT_SSH_COMMAND, pager.
+  Repo hooks are fine (git execs them directly). Same equal-length rewrite as F1, BUT
+  `patch-node-shell.py` only matches the path inside JS quotes; in git it is a NUL-terminated
+  C string, so the script needs a C-string mode before reuse (as written it would find 0 and
+  fail the build — the safe failure). The binary also holds `bin/bash`/`bin/login`: match the
+  exact sh literal, not a prefix.
+- **TRAP 1 — ~550 MB that still builds:** libexec/git-core has 181 entries, 153 of them
+  symlinks to ../../bin/git (`du` shows 15M because it does not follow them). A dereferencing
+  `cp` (the fetch-bash.sh idiom, correct for bash's libs) writes 153 copies of 3.6 MB. Ship
+  one binary + first-run links. Bash and git need OPPOSITE symlink handling.
+- **TRAP 2 — the error blames the wrong part:** GIT_EXEC_PATH must contain `git` itself.
+  Modern git runs `git remote-https …` by name; without `git` in the exec dir it resolves
+  files/bin/git — the isomorphic-git shim — which answers "'remote-https' not implemented on
+  phone" and the clone dies blaming the remote helper. (The shim failing loudly is what made
+  this findable.) Native git and the shim must not share a name lookup.
+- Method: the closure needed BOTH readelf (the index lists libexpat + less, which main git
+  never loads) and the index Depends (readelf alone misses ca-certificates → https dead).
+  Also seen: a pool 404 meant a stale local Packages index; a replaced (not appended)
+  LD_LIBRARY_PATH in a throwaway test broke node — test harnesses need the wrapper's env rules.
 
 **P3 — Native masked secret input.**
 Evidence: the `! echo TOKEN > .gh-token` path failed three times running (accidental
