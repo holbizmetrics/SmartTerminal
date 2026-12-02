@@ -29,6 +29,13 @@ the context it says it wished it had been handed on day one.
 5. **Termux bionic debs are the right source for tools; static-musl is a dead end** under this
    seccomp policy (musl's stat/access use the blocked statx/faccessat2). Their unreachable
    DT_RUNPATH needs no patchelf: RUNPATH is searched after LD_LIBRARY_PATH, which the app sets.
+   **The static-musl bash also fails QUIETLY:** `$(...)` command substitution returns an EMPTY
+   string with exit code 0 (the child is killed by seccomp, bash reports success; `set -e` and
+   `set -u` cannot catch it), while pipes crash loudly (159). Measured on device 2026-12-02
+   (phone-claude, bus `b71255ec`): `$(dirname /a/b/c)` -> empty, rc=0. **Symptom: a path with a
+   doubled slash (`//modes.yaml`) or an "obviously set" variable that is empty — check which bash
+   is in `files/bin/bash` before debugging the script.** Until F1 + bionic bash ship (F2), every
+   fresh session starts on that bash, so results from before a manual shell swap are suspect.
 6. **Verify on the device, not by reasoning about it.** An acceptance table from the phone beat
    desk analysis twice on 2026-12-02 (F1, Job B), and desk review then caught what the device test
    could not (the .csproj gap) — use both.
@@ -315,6 +322,11 @@ tool's `echo hi | cat` works with no hand-swap.
 overwriting the bionic replacement, so it must be re-applied per session — by a hook, which
 F1 breaks. Fix: make the shell a setting, or leave the file alone if it isn't the app's own
 symlink.
+*Priority raised 2026-12-02 (phone-claude, bus `b71255ec`):* the static-musl bash restored on
+every launch does not only crash loudly — its `$(...)` returns empty with exit 0, so scripts run
+before a manual swap silently compute wrong values (seen: `modes.yaml not found at //modes.yaml`).
+F1 and bionic bash close this only together: F1 lets the repair hook run, bionic bash is what it
+installs. Acceptance check on an APK: libbash.so with NEEDED=0 is the old musl binary.
 
 **F3 — a memory-heavy child takes the whole app down.** isomorphic-git over a 150 MB repo;
 to the operator it presents as "SmartTerminal crashes every time I try to type". Cause is
