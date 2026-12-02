@@ -54,15 +54,31 @@ MainActivity (adjustResize, keep-screen-on)
 
 ## Load-bearing platform constraints
 
+> **This app inherits Termux's compiled-in paths but not Termux's filesystem.**
+> Node, Bash and the Termux debs all carry hard-coded `/data/data/com.termux/...`
+> paths (node's default shell, bash's system profile, …) that are unreachable
+> here. When something fails with EACCES, a silent non-zero exit, or "works only
+> through a wrapper", ask first: *which compiled-in Termux path is it reaching for?*
+> (Wording: the on-device `phone-claude` session's, 2026-12-02; Codex asked for it
+> in the first-run notes.)
+
 1. **`targetSdk 28`** — exec from the app data dir is allowed (SELinux blocks it
    on 29+). This is what makes runtime installs (`stpkg`) possible at all.
 2. **musl, not glibc** — static *glibc* binaries install fine and die with
    SIGSYS ("Bad system call") under the app-sandbox seccomp filter. Static
    *musl* aarch64 binaries run. (Registry keeps a flagged glibc specimen: jq.)
+   **Narrowed 2026-12-02:** only *narrow-syscall* static-musl tools run (fd,
+   curl). musl reaches stat/access via `statx`/`faccessat2`, which this seccomp
+   filter blocks on kernel 4.14 — static-musl bash and python die. Termux
+   *bionic* debs are the working source (ROADMAP § Field report 2026-12-02).
 3. **WebView canvas rendering** — no DOM text, so Android's native long-press
    selection can't reach terminal output; the select-text overlay provides it.
 4. **Bare-command PATH search can SIGSYS the shell** — invoke installed tools
    by absolute path until the shell-side syscall shim lands (ROADMAP P1).
+   **2026-12-02:** P1 answered — the fix is a bionic bash, not the shim. It and
+   the node default-shell fix (F1, without which no Claude Code hook runs) are on
+   branch `claude/gallant-bell-fkOdm`, **not yet built into an APK or verified on
+   device**; until then this constraint stands.
 
 ## Building
 
