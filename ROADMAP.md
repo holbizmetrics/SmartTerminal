@@ -5,6 +5,34 @@ host developer CLIs (notably Claude Code). This roadmap records what's shipped, 
 known limitations, and the architecture decisions for what's next — including a
 cross-session architecture review (2026-05-23) that corrected the original plan.
 
+## Read first if you are an agent working inside SmartTerminal (added 2026-12-02)
+
+From phone-claude's on-device field report (bus `80f68175`, S10 5G / Android 12 / kernel 4.14) —
+the context it says it wished it had been handed on day one.
+
+1. **This app inherits Termux's compiled-in paths but not Termux's filesystem.**
+   `/data/data/com.termux/files/usr` is baked into binary after binary pulled from Termux, and on
+   the device it is another app's private 0700 directory (EACCES). Seen so far: node's default
+   child_process shell (F1), bash's SYS_PROFILE (Job B), Termux python's PYTHONHOME. Three multi-hour
+   problems were this one problem. Standard fix: an equal-length in-place string rewrite, padded
+   with redundant slashes (`patch-node-shell.py`, `patch-bash-profile.py`); check anything new
+   from Termux for the prefix before debugging its symptoms.
+2. **Failure here is usually silent, not loud.** Settings.json hooks fail as
+   `hook_non_blocking_error` and the agent is told nothing (F1); static-musl binaries print a
+   perfect `--help` and then die on real work (exit 159, SIGSYS); GitHub's contents API answers
+   HTTP 200 with an empty body for files over 1 MB. "It printed no error" is worth nothing — only
+   "I did real work with it and checked the result" counts.
+3. **Before any irreversible write, assert the read was COMPLETE, not merely successful** (fetched
+   bytes == reported size). Collect HTTP chunks as Buffers, never `str += chunk` (splits UTF-8).
+4. **A dependency closure is not delivered until the packaging manifest names every member**
+   (`SmartTerminal.csproj` decides what ships; a test that loads libs from elsewhere cannot see a gap).
+5. **Termux bionic debs are the right source for tools; static-musl is a dead end** under this
+   seccomp policy (musl's stat/access use the blocked statx/faccessat2). Their unreachable
+   DT_RUNPATH needs no patchelf: RUNPATH is searched after LD_LIBRARY_PATH, which the app sets.
+6. **Verify on the device, not by reasoning about it.** An acceptance table from the phone beat
+   desk analysis twice on 2026-12-02 (F1, Job B), and desk review then caught what the device test
+   could not (the .csproj gap) — use both.
+
 ## Status (2026-05-23)
 
 **Shipped & verified on emulator + physical device:**
