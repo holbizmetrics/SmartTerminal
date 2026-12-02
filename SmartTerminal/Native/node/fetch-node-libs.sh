@@ -64,6 +64,10 @@ EOF
 
   USR="$WORK/rootfs/data/data/com.termux/files/usr"
   cp "$USR/bin/node" "$ABI/libnode.so"
+  # F1: Termux's node defaults child_process to Termux's sh, unreachable here -> every
+  # Claude Code hook fails silently. Rewrite it to /system/bin/sh (same length, in place).
+  # Exits non-zero if the literal is missing, so an unpatched node never ships unnoticed.
+  python3 patch-node-shell.py "$ABI/libnode.so"
   for lib in "${LIBS[@]}"; do cp "$USR/lib/$lib" "$ABI/"; done
   rm -rf "$WORK"
   echo "   $(ls "$ABI" | wc -l) files, $(du -sh "$ABI" | cut -f1)"

@@ -254,6 +254,18 @@ EACCES` for any `exec`/`execSync`/`spawn({shell:true})`. Claude Code runs settin
 through that shell, so every hook fails as a non-blocking error — a SessionStart hook never
 ran in 5+ sessions while looking configured. Same call with `{shell:"/system/bin/sh"}`
 succeeds. Fix: build node with `/system/bin/sh` (or the app's own prefix) as default shell.
+*F1 fix WRITTEN 2026-12-02, NOT yet run on a real libnode.so:* `Native/node/patch-node-shell.py`
+rewrites the quoted literal in place to `"/system/bin/" + 24×"/" + "sh"` (same 38 bytes; the
+kernel collapses repeated slashes), called from `fetch-node-libs.sh` right after the copy. Self-test
+8/8, incl. the negative case (a node WITHOUT the literal exits 1 instead of shipping unpatched).
+Not done: (a) run against a real Termux node: the cloud box that wrote it could not reach
+packages.termux.dev; (b) on device, `node -e "require('child_process').execSync('echo ok')"`
+must print ok and the SessionStart hook must run; (c) open risk: if V8 rejects node's built-in
+code cache for the edited source it should recompile silently. Check (b) for exactly that.
+An ALREADY-fetched libnode.so is unpatched until the fetch script re-runs, or run
+`python3 patch-node-shell.py <abi>/libnode.so` on it.
+**Bionic bash: not started.** It needs Termux's bash .deb to read which libraries it loads
+(readline/ncurses sonames) before `fetch-bash.sh` can be rewritten. Not reachable from that box.
 
 **F2 — the app re-creates `files/bin/bash` as a symlink to libbash.so on every launch**,
 overwriting the bionic replacement, so it must be re-applied per session — by a hook, which
