@@ -32,6 +32,12 @@ public static class NodeRuntimeService
         ("libicudata.so.78",  "libicudata.so"),
         ("libicui18n.so.78",  "libicui18n.so"),
         ("libicuuc.so.78",    "libicuuc.so"),
+        // Termux moved to ICU 79 (seen 2026-12-02: node failed its self-test with
+        // "libicui18n.so.79 not found"). The number follows whatever fetch-node-libs.sh
+        // downloaded that day; both generations are linked so either payload starts.
+        ("libicudata.so.79",  "libicudata.so"),
+        ("libicui18n.so.79",  "libicui18n.so"),
+        ("libicuuc.so.79",    "libicuuc.so"),
         // bash (Native/bash/fetch-bash.sh). Its own NEEDED list is
         // libandroid-support.so, libreadline.so.8, libiconv.so, libdl.so, libc.so;
         // only the versioned two need a link, and libdl/libc come from bionic.
@@ -140,6 +146,8 @@ public static class NodeRuntimeService
                 RuntimeExecSelfTest(bashLib, tmpDir);
 
             NodeAvailable = SelfTest(Path.Combine(binDir, "node"));
+            if (NodeAvailable)
+                ExportTrustedCertificates(Path.Combine(binDir, "node"), filesDir);
 
             SetupClaude(filesDir, homeDir, nativeDir);
         }
@@ -225,6 +233,61 @@ public static class NodeRuntimeService
         {
             Android.Util.Log.Error(Tag, $"claude-js extract failed: {ex.Message}");
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Writes Node's own built-in certificate authorities to files/etc/cacert.pem and
+    /// points NODE_EXTRA_CA_CERTS and SSL_CERT_FILE at it.
+    ///
+    /// Why: with the Termux Node 26.13.1 payload every TLS connection failed with
+    /// UNABLE_TO_GET_ISSUER_CERT_LOCALLY (probed on the device against four hosts, all
+    /// presenting their genuine chains), although tls.rootCertificates listed 118
+    /// authorities. The Node 26.3.1 payload this app was first built around verified
+    /// against that list by itself. Why the newer build does not is not established;
+    /// handing it the same list as a file works whichever store it consults.
+    /// </summary>
+    private static void ExportTrustedCertificates(string nodePath, string filesDir)
+    {
+        try
+        {
+            string etcDir = Path.Combine(filesDir, "etc");
+            Directory.CreateDirectory(etcDir);
+            string bundlePath = Path.Combine(etcDir, "cacert.pem");
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = nodePath,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            psi.ArgumentList.Add("-e");
+            psi.ArgumentList.Add("require('fs').writeFileSync(process.argv[1], require('tls').rootCertificates.join('\\n') + '\\n'); console.log(require('tls').rootCertificates.length)");
+            psi.ArgumentList.Add(bundlePath);
+            psi.EnvironmentVariables["LD_LIBRARY_PATH"] = Android.Systems.Os.Getenv("LD_LIBRARY_PATH") ?? "";
+            psi.EnvironmentVariables["OPENSSL_CONF"] = "/dev/null";
+            using var process = Process.Start(psi)!;
+            string certificateCount = process.StandardOutput.ReadToEnd().Trim();
+            string errorText = process.StandardError.ReadToEnd().Trim();
+            process.WaitForExit(30_000);
+
+            if (process.ExitCode != 0 || !File.Exists(bundlePath) || new FileInfo(bundlePath).Length == 0)
+            {
+                Android.Util.Log.Error(Tag, $"certificate export FAILED: exit={process.ExitCode} err='{errorText}' — TLS will likely fail");
+                return;
+            }
+
+            foreach (var name in new[] { "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE" })
+            {
+                Android.Systems.Os.Setenv(name, bundlePath, true);
+                Environment.SetEnvironmentVariable(name, bundlePath);
+            }
+            Android.Util.Log.Info(Tag, $"certificate export OK: {certificateCount} authorities -> {bundlePath}");
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Error(Tag, $"certificate export EXCEPTION: {ex.Message} — TLS will likely fail");
         }
     }
 

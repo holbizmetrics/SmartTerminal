@@ -382,10 +382,14 @@ public class SmartTerminalHandler : ViewHandler<SmartTerminalView, FrameLayout>
             var clipboard = (global::Android.Content.ClipboardManager?)
                 Context?.GetSystemService(Context.ClipboardService);
             var clip = clipboard?.PrimaryClip;
-            if (clip == null || clip.ItemCount == 0) return;
+            // Every way out of this method says why. A paste that does nothing and
+            // logs nothing cannot be diagnosed (2026-12-02). Lengths only, never content.
+            if (clipboard == null) { PasteTrace("no clipboard service"); return; }
+            if (clip == null) { PasteTrace($"clipboard returned no clip (hasPrimaryClip={clipboard.HasPrimaryClip})"); return; }
+            if (clip.ItemCount == 0) { PasteTrace("clip has 0 items"); return; }
 
             var item = clip.GetItemAt(0);
-            if (item == null) return;
+            if (item == null) { PasteTrace("clip item 0 is null"); return; }
 
             // Check for image content first
             var uri = item.Uri;
@@ -416,13 +420,20 @@ public class SmartTerminalHandler : ViewHandler<SmartTerminalView, FrameLayout>
                 var safeText = SanitizePasteContent(text);
                 var bracketed = "\x1b[200~" + safeText + "\x1b[201~";
                 _termView?.RaiseInputReceived(bracketed);
+                PasteTrace($"sent {safeText.Length} characters (view attached={_termView != null})");
+            }
+            else
+            {
+                PasteTrace("clip item has no text");
             }
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"Paste error: {ex.Message}");
+            PasteTrace($"FAILED: {ex.GetType().Name}: {ex.Message}");
         }
     }
+
+    private static void PasteTrace(string message) => global::Android.Util.Log.Info("STPASTE", message);
 
     /// <summary>
     /// TOP / END keys: jump to the top or bottom of the scrollback.

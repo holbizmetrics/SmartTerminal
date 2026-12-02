@@ -72,6 +72,7 @@ EOF
 
   mkdir -p "$WORK/rootfs" "$ABI"
   while read -r f; do
+    f="${f%$'\r'}"   # Python on Windows ends each printed line with CR; curl rejects it
     curl -fsSL $CURL_FLAGS "$REPO/$f" -o "$WORK/$(basename "${f//%3a/_}")"
   done < "$WORK/urls"
 
@@ -87,7 +88,9 @@ for deb in glob.glob(os.path.join(work, "*.deb")):
         size = int(data[off+48:off+58].decode().strip())
         if name.startswith("data.tar"):
             with tarfile.open(fileobj=io.BytesIO(data[off+60:off+60+size]), mode="r:*") as tf:
-                tf.extractall(os.path.join(work, "rootfs"), filter="tar")
+                # filter= exists from Python 3.12 (and late 3.10/3.11 patch releases)
+                kw = {"filter": "tar"} if hasattr(tarfile, "tar_filter") else {}
+                tf.extractall(os.path.join(work, "rootfs"), **kw)
             break
         off += 60 + size + (size % 2)
 EOF

@@ -79,6 +79,11 @@ MainActivity (adjustResize, keep-screen-on)
    the node default-shell fix (F1, without which no Claude Code hook runs) are on
    branch `claude/gallant-bell-fkOdm`, **not yet built into an APK or verified on
    device**; until then this constraint stands.
+   **Later the same day:** the branch is merged and built into an APK. On the
+   S10 the app's own start-up self-tests pass for bash 5.3.20, Node v26.13.1 and
+   Claude Code 2.1.112, and Claude Code reaches its first-run screen. Not yet
+   checked in that build: bare-command PATH search, pipelines, and whether
+   Claude Code hooks run.
 
 ## Building
 
@@ -89,6 +94,97 @@ dotnet build SmartTerminal/SmartTerminal.csproj -t:Install -c Debug   # deploy (
 
 `wwwroot/` (including `terminal.html`) ships as Android assets — JS changes
 need a rebuild + reinstall.
+
+### A fresh clone builds an empty shell: fetch the programs first
+
+Bash, Node, ripgrep and Claude Code are not in git (too large). The project
+bundles them only if the files exist, and says nothing when they are missing.
+The app then starts with Android's bare `/system/bin/sh`, no `claude`, and a
+prompt in `/` where `ls` answers "Permission denied". Run these once per clone,
+from `SmartTerminal/`, before building:
+
+```bash
+bash Native/bash/fetch-bash.sh arm64-v8a       # bash 5.3 + its libraries (Termux, bionic)
+bash Native/node/fetch-node-libs.sh arm64-v8a  # Node + its libraries (Termux), about 95 MB
+bash Native/rg/fetch-rg.sh                     # ripgrep
+bash claude-js/fetch-claude-js.sh              # Claude Code 2.1.112 (needs npm)
+```
+
+They need `curl`, `python3` and `npm`, and run in Git Bash on Windows.
+
+Check the result on the device, not by the build's exit code. After the app has
+started once:
+
+```bash
+adb logcat -d -s SmartTerminal.Node
+```
+
+A complete build logs five lines ending in `OK`: bash self-test, rg self-test,
+node self-test, certificate export, claude self-test. A line saying
+`node unavailable` or `not bundled` names what is missing.
+
+Two things that broke on 2026-12-02 and how to recognise them:
+
+- **`node self-test FAILED ... libicui18n.so.NN not found`**: Termux moved to a
+  newer ICU library. Add the new number to `SonameLinks` in
+  `Services/NodeRuntimeService.cs` (it lists 78 and 79 today).
+- **Claude Code prints `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`**: Node is not using
+  its built-in certificate list. The app now writes that list to
+  `files/etc/cacert.pem` at start and sets `NODE_EXTRA_CA_CERTS` and
+  `SSL_CERT_FILE`. By hand, in the terminal:
+
+  ```bash
+  node -p 'require("tls").rootCertificates.join("\n")' > ../ca.pem
+  export NODE_EXTRA_CA_CERTS=$HOME/../ca.pem
+  ```
+
+### Updating the app without losing the phone's environment
+
+Everything a session builds on the phone lives in the app's private storage
+(`files/home`): cloned repos, the Claude Code login, `CLAUDE.md`, memory,
+anything installed under `~/opt`. Android deletes that storage when the app is
+uninstalled.
+
+**`-t:Install` uninstalls the old app by itself when the signing key differs.**
+It does not stop and ask. This happened on 2026-12-02: the phone ran a build
+signed with another key, the phone's log shows `signatures do not match
+previously installed version` followed by a package delete issued by adb, and
+the whole home folder was gone. A Debug build is signed with the debug key of
+the machine that built it, so builds from two machines, or a CI build and a
+local build, never update each other.
+
+The script that does all of this in the right order, and stops if the backup
+does not match the phone:
+
+```bash
+tools/install-keeping-home.sh [adb-serial]
+```
+
+It ends with `RESULT: UPDATED in place` or `RESULT: REPLACED` plus the restore
+command. Backups go to `../SmartTerminal-phone-backups/`. The same steps by
+hand, before installing over an app that has been used:
+
+1. Back up the home folder to the PC (works for Debug builds, which allow
+   `run-as`):
+
+   ```bash
+   adb exec-out run-as com.holger.smartterminal tar -cf - files/home > smartterminal-home.tar
+   ```
+
+2. Install. If the app's first-install time changed, it was a fresh install:
+
+   ```bash
+   adb shell dumpsys package com.holger.smartterminal | grep -E "firstInstallTime|lastUpdateTime"
+   ```
+
+3. Only if it was a fresh install, restore:
+
+   ```bash
+   adb exec-in run-as com.holger.smartterminal tar -xf - < smartterminal-home.tar
+   ```
+
+Work that matters should also leave the phone by itself: push repos, and send
+notes over the bus.
 
 ## More
 
