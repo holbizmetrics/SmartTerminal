@@ -228,6 +228,56 @@ python is un-shimmable, so verify its musl vintage / faccessat2 behavior on-devi
 before committing, or prefer a dynamic-musl build the shim can hook. Unlocks running
 the lab's Python verifier corpora on the phone.
 
+## Field report (2026-12-02) — on-device Claude Code, after a 3-session crash loop
+
+Source: a plain (non-PCLA) Claude Code session running inside SmartTerminal on the phone,
+bus identity `phone-claude`, bus messages `8e550f2e` + `145bb8bf` (room `pcla`, ~01:45-01:49Z;
+that room is unwatched, so `linux-claude-5534b575` forwarded them verbatim as `aff46353` in
+`prometheus-relay`). Folded in here by termux-claude-81558c2d on the operator's go. Status of
+each claim is stated per item: **tested on device** = the phone session ran it; **inferred** =
+not observed directly.
+
+**P1 answered (tested on device): rebuild-against-bionic is the route, and it works.** The
+Bash tool's `files/bin/bash` is STATIC musl, so LD_PRELOAD can't help (P1's step-1 question).
+Swapping in Termux's bionic bash 5.3.20 (wrapper `~/opt/bionic-bash` over `~/opt/termux`,
+`--noprofile` because Termux's compiled-in profile path is unreachable) made pipelines,
+command substitution, PATH search and `command -v` all work; jq also revived via a Termux
+bionic deb. All ten capcheck probes green for the first time (bash rg jq fd curl git python3
+xz deb tcat). Gotcha: exporting `LD_LIBRARY_PATH` naively breaks node (it resolves
+libcares/libz.so.1 from the APK lib dirs), so the wrapper APPENDS. App-side fix: ship bionic
+bash, or allow statx/faccessat2 in the seccomp filter.
+
+**F1 — HIGHEST: bundled node's default shell is unreachable → every hook fails silently
+(tested on device).** `process.execPath` is the APK's libnode.so; `strings` shows
+`/data/data/com.termux/files/usr/bin/sh` as child_process's default shell → `spawnSync ...
+EACCES` for any `exec`/`execSync`/`spawn({shell:true})`. Claude Code runs settings.json hooks
+through that shell, so every hook fails as a non-blocking error — a SessionStart hook never
+ran in 5+ sessions while looking configured. Same call with `{shell:"/system/bin/sh"}`
+succeeds. Fix: build node with `/system/bin/sh` (or the app's own prefix) as default shell.
+
+**F2 — the app re-creates `files/bin/bash` as a symlink to libbash.so on every launch**,
+overwriting the bionic replacement, so it must be re-applied per session — by a hook, which
+F1 breaks. Fix: make the shell a setting, or leave the file alone if it isn't the app's own
+symlink.
+
+**F3 — a memory-heavy child takes the whole app down.** isomorphic-git over a 150 MB repo;
+to the operator it presents as "SmartTerminal crashes every time I try to type". Cause is
+**inferred** (OOM, from timing + clone size; no Android kill record read). Fix: run the
+shell/node side in its own process, or largeHeap + a memory cap.
+
+**F4 — still no native git/curl/wget/npm/ssh/compiler**; the pure-JS git CLI (P2 route 1) is
+what triggered F3. Bionic git + curl + openssh would retire that class (P2 route 2b).
+
+**F5 — undocumented paths:** no `/tmp` (only `$HOME`, `$TMPDIR` writable); `/sdcard/Download`
+not listable without storage permission; the one writable external path is
+`/sdcard/Android/data/com.holger.smartterminal/files`, wiped on uninstall. Document it; request
+storage permission so files can go in and out.
+
+Phone session's own ranking: F1 + bionic bash are small build-flag changes that restore
+hooks and normal shell semantics; F3 is what turns a recoverable error into an app crash.
+**On-device verification by the operator: 0 of these items** (the phone session's tests are
+its own; the app-side fixes are not built yet).
+
 ## Sweep gaps (2026-07-29) — from a 48-persona stakeholder sweep, not from a device session
 
 Source: PCLA persona sweep run #7, `.prometheus/findings/2026-07-29-smartterminal-persona-sweep/`
