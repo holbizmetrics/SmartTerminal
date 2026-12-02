@@ -38,10 +38,20 @@ NEW = b"/system/etc" + b"/" * (len(OLD) - len(b"/system/etc") - len(b"profile"))
 assert len(NEW) == len(OLD), (len(OLD), len(NEW))
 
 
+# Second compiled-in file, same disease: SYS_BASHRC. bash reads it for every INTERACTIVE
+# shell, so Claude Code's Bash tool printed ".../etc/bash.bashrc: Permission denied" before
+# the output of every single command (reported from the device 2026-12-02, after the
+# profile literal above was already patched). Same cure: an equal-length path that does
+# not exist. Its absence does not fail the build; it is reported in the RECORD line.
+OLD_RC = b"/data/data/com.termux/files/usr/etc/bash.bashrc"
+NEW_RC = b"/system/etc" + b"/" * (len(OLD_RC) - len(b"/system/etc") - len(b"bash.bashrc")) + b"bash.bashrc"
+assert len(NEW_RC) == len(OLD_RC), (len(OLD_RC), len(NEW_RC))
+
+
 def patch(data: bytes):
-    """Return (new_data, patched_count, already_patched_count)."""
+    """Return (new_data, patched_count, already_patched_count). Counts are for the profile literal."""
     n = data.count(OLD)
-    out = data.replace(OLD, NEW)
+    out = data.replace(OLD, NEW).replace(OLD_RC, NEW_RC)
     assert len(out) == len(data), "length changed -- refusing"
     return out, n, out.count(NEW) - n
 
@@ -51,6 +61,10 @@ def main(path):
     out, n, already = patch(data)
     eg = f" e.g. offset {data.find(OLD)}" if n else ""
     print(f"RECORD: bash-profile-patch file={path} patched={n} already_patched={already}{eg}")
+    rc_patched, rc_already = data.count(OLD_RC), data.count(NEW_RC)
+    print(f"RECORD: bash-bashrc-patch file={path} patched={rc_patched} already_patched={rc_already}")
+    if rc_patched and not n:
+        open(path, "wb").write(out)
     if n == 0 and already == 0:
         print("FAIL: no Termux profile literal in this bash -- the build changed; re-examine "
               "Job B, do NOT ship this bash as if it were patched", file=sys.stderr)
@@ -76,6 +90,12 @@ def selftest():
                    n2 == 0 and already2 == 2 and out2 == out))
     checks.append(("padded path does not exist (ENOENT, the whole point)",
                    not os.path.exists(NEW.decode())))
+    rc_blob = b"x\x00" + OLD_RC + b"\x00" + OLD + b"\x00"
+    rc_out = patch(rc_blob)[0]
+    checks.append(("bash.bashrc literal is rewritten too, same length",
+                   OLD_RC not in rc_out and NEW_RC in rc_out and len(rc_out) == len(rc_blob)))
+    checks.append(("NEGATIVE: a blob without the bash.bashrc literal gains none",
+                   NEW_RC not in patch(b"x\x00" + OLD + b"\x00")[0]))
     with tempfile.NamedTemporaryFile(delete=False) as f:
         f.write(b"a bash with no termux profile literal")
     rc = subprocess.run([sys.executable, __file__, f.name], capture_output=True).returncode

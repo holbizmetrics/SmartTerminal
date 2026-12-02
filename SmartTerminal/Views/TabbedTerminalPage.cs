@@ -198,6 +198,25 @@ public class TabbedTerminalPage : ContentPage
                 $"\x1b[36m{title}\x1b[0m — {shell}\r\n" +
                 "\x1b[90mInline media: tcat <file.mmd|svg|png|mp3> (OSC 1338)\x1b[0m\r\n\r\n");
             await pty.StartAsync(shell, rows, cols);
+
+#if ANDROID
+            // Keep-alive: without the foreground service this app is a plain cached app
+            // the moment the user switches away, and Android applies its background CPU
+            // limit to it. Seen on the device 2026-12-02 10:33: "Killing
+            // com.holger.smartterminal (adj 910): Caused by child process: excessive cpu
+            // ... limit=25" -- Claude Code working in the background got the whole app
+            // killed. TerminalPage started this service; the tabbed page never did.
+            // Starting it again for a second tab is harmless (same service instance).
+            try
+            {
+                SmartTerminal.Platforms.Android.Services.TerminalForegroundService.Start(
+                    Platform.CurrentActivity!);
+            }
+            catch (Exception ex)
+            {
+                global::Android.Util.Log.Error("SmartTerminal", $"keep-alive service did not start: {ex.Message}");
+            }
+#endif
         };
 
         pty.OutputReceived += (data) =>

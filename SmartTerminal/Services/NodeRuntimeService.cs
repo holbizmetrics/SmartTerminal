@@ -109,6 +109,35 @@ public static class NodeRuntimeService
             if (rgPresent)
                 EnsureSymlink(Path.Combine(binDir, "rg"), rgLib);
 
+            // Native git (Termux bionic build, fetched by Native/git/fetch-git.sh).
+            // Recipe measured on the device by the phone-claude session, ROADMAP "Route 2c":
+            //  - git starts its helpers BY NAME from GIT_EXEC_PATH, and that folder must
+            //    contain `git` itself, or `git remote-https` resolves to some other git on
+            //    PATH and an https clone dies blaming the remote helper.
+            //  - the stock libexec/git-core is ~150 links to one binary; we create only the
+            //    three that are separate programs or needed by name. Builtins (status, diff,
+            //    log, commit, ...) run inside the git binary and need no link.
+            string gitLib = Path.Combine(nativeDir, "libgit.so");
+            string gitRemoteLib = Path.Combine(nativeDir, "libgitremotehttp.so");
+            bool gitPresent = File.Exists(gitLib) && File.Exists(gitRemoteLib);
+            string gitExecDir = Path.Combine(filesDir, "libexec", "git-core");
+            string gitTemplateDir = Path.Combine(filesDir, "share", "git-templates");
+            if (gitPresent)
+            {
+                Directory.CreateDirectory(gitExecDir);
+                Directory.CreateDirectory(gitTemplateDir);
+                EnsureSymlink(Path.Combine(binDir, "git"), gitLib);
+                EnsureSymlink(Path.Combine(gitExecDir, "git"), gitLib);
+                EnsureSymlink(Path.Combine(gitExecDir, "git-remote-http"), gitRemoteLib);
+                EnsureSymlink(Path.Combine(gitExecDir, "git-remote-https"), gitRemoteLib);
+            }
+
+            // curl (the program) comes with the git payload; its library is git's anyway.
+            string curlLib = Path.Combine(nativeDir, "libcurlexe.so");
+            bool curlPresent = File.Exists(curlLib);
+            if (curlPresent)
+                EnsureSymlink(Path.Combine(binDir, "curl"), curlLib);
+
             // Environment for every child the PTY forks (pty.c preserves pre-set HOME/PATH).
             // Set BOTH environs: Os.Setenv hits the native environ (inherited by forkpty
             // children); Environment.SetEnvironmentVariable hits the managed snapshot
@@ -132,6 +161,21 @@ public static class NodeRuntimeService
             };
             if (bashPresent)
                 env["SHELL"] = bashBin;
+            if (gitPresent)
+            {
+                // Every one of these replaces a path compiled into git that points into
+                // Termux's private folder. Unreadable there means FATAL for the first three.
+                env["GIT_EXEC_PATH"] = gitExecDir;
+                env["GIT_CONFIG_NOSYSTEM"] = "1";
+                env["GIT_SSL_CAINFO"] = Path.Combine(filesDir, "etc", "cacert.pem"); // written by ExportTrustedCertificates
+                env["GIT_ATTR_NOSYSTEM"] = "1";
+                env["GIT_TEMPLATE_DIR"] = gitTemplateDir;
+                // No pager is shipped, and git's compiled-in shell path (needed to start
+                // one) is unreachable. Without this, `git log` and `git diff` print nothing.
+                env["GIT_PAGER"] = "cat";
+            }
+            if (curlPresent)
+                env["CURL_CA_BUNDLE"] = Path.Combine(filesDir, "etc", "cacert.pem"); // same file as GIT_SSL_CAINFO
             foreach (var (k, v) in env)
             {
                 Android.Systems.Os.Setenv(k, v, true);
@@ -144,12 +188,15 @@ public static class NodeRuntimeService
                 ToolSelfTest("rg", Path.Combine(binDir, "rg"), "--version");
             if (bashPresent)
                 RuntimeExecSelfTest(bashLib, tmpDir);
+            if (gitPresent)
+                ToolSelfTest("git", Path.Combine(binDir, "git"), "--version");
 
             NodeAvailable = SelfTest(Path.Combine(binDir, "node"));
             if (NodeAvailable)
                 ExportTrustedCertificates(Path.Combine(binDir, "node"), filesDir);
 
             SetupClaude(filesDir, homeDir, nativeDir);
+            InstallPhoneHome(homeDir, binDir);
         }
         catch (Exception ex)
         {
@@ -170,6 +217,57 @@ public static class NodeRuntimeService
     /// cli.js ships as a MauiAsset (claude-js.zip), extracted to filesDir on first run.
     /// (The musl-binary + shim path is the documented fallback; see ROADMAP 2026-07-05.)
     /// </summary>
+    /// <summary>
+    /// Copies the phone-side tools (the briefing CLAUDE.md, the bus client, stpkg, tcat)
+    /// from the app package into the home folder -- only files that are MISSING. The
+    /// session on the device edits these (it rewrote bus.cjs and its CLAUDE.md), so an
+    /// existing file is never overwritten.
+    ///
+    /// Until 2026-12-02 these were pushed by hand over adb once and lived only in the home
+    /// folder. When the home folder was deleted with the app, a fresh session found "no
+    /// package manager", no bus client and no briefing.
+    /// </summary>
+    private static void InstallPhoneHome(string homeDir, string binDir)
+    {
+        string[] names = { "CLAUDE.md", "bus.cjs", "bus-http.cjs", "isogit.umd.js", "stpkg.js", "tcat.js" };
+        int copied = 0, kept = 0, notBundled = 0;
+        foreach (var name in names)
+        {
+            string target = Path.Combine(homeDir, name);
+            if (File.Exists(target)) { kept++; continue; }
+            try
+            {
+                using var asset = Microsoft.Maui.Storage.FileSystem
+                    .OpenAppPackageFileAsync("phone-home/" + name).GetAwaiter().GetResult();
+                using var output = File.Create(target);
+                asset.CopyTo(output);
+                copied++;
+            }
+            catch (FileNotFoundException)
+            {
+                notBundled++;
+            }
+            catch (Exception ex)
+            {
+                Android.Util.Log.Error(Tag, $"phone-home: could not install {name}: {ex.Message}");
+            }
+        }
+
+        // stpkg launcher on PATH. Rewritten every start: it is two lines and owned by the app.
+        try
+        {
+            string launcher = Path.Combine(binDir, "stpkg");
+            File.WriteAllText(launcher, "#!/system/bin/sh\nexec node \"$HOME/stpkg.js\" \"$@\"\n");
+            Android.Systems.Os.Chmod(launcher, 0x1ED); // 0755
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Error(Tag, $"phone-home: stpkg launcher not written: {ex.Message}");
+        }
+
+        Android.Util.Log.Info(Tag, $"phone-home: files={names.Length} copied={copied} kept={kept} not_bundled={notBundled}");
+    }
+
     private static void SetupClaude(string filesDir, string homeDir, string nativeDir)
     {
         if (!NodeAvailable)
@@ -238,7 +336,14 @@ public static class NodeRuntimeService
 
     /// <summary>
     /// Writes Node's own built-in certificate authorities to files/etc/cacert.pem and
-    /// points NODE_EXTRA_CA_CERTS and SSL_CERT_FILE at it.
+    /// points SSL_CERT_FILE at it.
+    ///
+    /// NOT NODE_EXTRA_CA_CERTS. That was set too at first, and Claude Code 2.1.112 then
+    /// failed every API request with UND_ERR_INVALID_ARG while a plain fetch() in the same
+    /// environment got its HTTP 401: with that variable present Claude Code builds its own
+    /// connection object, and this Node rejects it. Unsetting it on the device made
+    /// Claude Code answer (session file: 1 answer, 0 API errors). SSL_CERT_FILE alone is
+    /// enough for Node and is also what curl and git read.
     ///
     /// Why: with the Termux Node 26.13.1 payload every TLS connection failed with
     /// UNABLE_TO_GET_ISSUER_CERT_LOCALLY (probed on the device against four hosts, all
@@ -278,11 +383,8 @@ public static class NodeRuntimeService
                 return;
             }
 
-            foreach (var name in new[] { "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE" })
-            {
-                Android.Systems.Os.Setenv(name, bundlePath, true);
-                Environment.SetEnvironmentVariable(name, bundlePath);
-            }
+            Android.Systems.Os.Setenv("SSL_CERT_FILE", bundlePath, true);
+            Environment.SetEnvironmentVariable("SSL_CERT_FILE", bundlePath);
             Android.Util.Log.Info(Tag, $"certificate export OK: {certificateCount} authorities -> {bundlePath}");
         }
         catch (Exception ex)

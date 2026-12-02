@@ -44,6 +44,38 @@ var traces = new List<(string Name, string[] Steps, string Expected)>
         new[] { "finish", "commit:envío", "finish", "finish", "commit: ", "commit:help", "finish", "finish", "commit: " },
         "envío help "),
 
+    // ---- REAL, later the same day, SwiftKey now in its composing dialect.
+    // The keyboard re-opened a word that was already delivered and added one character:
+    // "oous-5" means "oous-" (sent) plus a new "5". Before the fix the shell received
+    // "claude-oous--5": the first 5 was held back and never sent.
+    ("REAL swiftkey composing, 10:18: a re-opened word plus one new character (oous- then 5)",
+        new[] { "set:c", "set:cl", "set:cla", "set:clau", "set:claud", "set:claude", "finish", "finish", "commit:-", "finish",
+                "set:o", "set:oo", "set:oou", "set:oous", "finish", "finish", "commit:-",
+                "set:oous-5", "finish", "finish", "commit:-", "finish", "set:5", "finish", "enter" },
+        "claude-oous-5-5<CR>"),
+    ("DERIVED from the 10:07 trace: backspace re-opens the delivered word one character shorter",
+        new[] { "set:p", "set:pr", "set:pro", "set:prob", "set:probe", "finish", "restart",
+                "set:prob", "set:pro" },
+        "probe<BS><BS>"),
+    // What the keyboard is told about the field. When this was "" after every word,
+    // SwiftKey took each space for the start of a sentence and inserted "I" (9 times
+    // in the 10:00-10:20 trace: commitText("I") and commitText(" ") 2 ms apart).
+    ("REAL cause of the stray I: the field still holds /model after the connection restarts",
+        new[] { "commit:/", "set:m", "set:mo", "set:mod", "set:mode", "set:model", "finish", "restart", "field?/model" },
+        "/model"),
+    ("DERIVED: the field follows backspaces and commits",
+        new[] { "commit:l", "commit:s", "delete:1", "field?l", "commit:a", "bskey", "field?l" },
+        "ls<BS>a<BS>"),
+    ("DERIVED: a one-letter word typed after the same letter is new text, not a re-opened word",
+        new[] { "set:a", "set:al", "finish", "commit: ", "set:l", "finish" },
+        "al l"),
+    ("DERIVED: the same whole word swiped twice arrives twice",
+        new[] { "set:ls", "commit:ls ", "set:ls", "commit:ls " },
+        "ls ls "),
+    ("DERIVED: the keyboard marks the last word as its composing region, then shortens it",
+        new[] { "commit:hello", "region:0:5", "set:hell", "set:help" },
+        "hello<BS><BS>p"),
+
     // ---- DESCRIBED: the 2026-07-28/29 device failures, rebuilt from the prose of commits
     // 3ea42d6, 2821452, 4681f23; the replay corpus of that night was never committed).
     ("DESCRIBED july: live composing, then the keyboard re-commits the same word",
@@ -84,6 +116,13 @@ static string Replay(string[] steps)
     var reconciler = new ImeTextReconciler(sent => received.Append(sent));
     foreach (var step in steps)
     {
+        if (step.StartsWith("field?"))
+        {
+            var expectedField = step["field?".Length..];
+            if (reconciler.FieldText != expectedField)
+                received.Append($"<FIELD is [{reconciler.FieldText}], expected [{expectedField}]>");
+            continue;
+        }
         var separator = step.IndexOf(':');
         var call = separator < 0 ? step : step[..separator];
         var argument = separator < 0 ? "" : step[(separator + 1)..];
@@ -94,6 +133,12 @@ static string Replay(string[] steps)
             case "finish": reconciler.FinishComposingText(); break;
             case "delete": reconciler.DeleteSurroundingText(int.Parse(argument)); break;
             case "enter": reconciler.NoteLineKey(); received.Append('\r'); break;
+            case "restart": reconciler.ConnectionRestarted(); break;
+            case "bskey": reconciler.BackspaceKey(); break;
+            case "region":
+                var bounds = argument.Split(':');
+                reconciler.SetComposingRegion(int.Parse(bounds[0]), int.Parse(bounds[1]));
+                break;
             default: throw new InvalidOperationException($"unknown step '{step}'");
         }
     }
@@ -117,5 +162,11 @@ var controlCaught = controlActual != "l";
 Console.WriteLine($"{(controlCaught ? "PASS" : "FAIL")} CONTROL a wrong expectation (the pre-fix output 'l') is reported as a mismatch");
 if (!controlCaught) failed++;
 
-Console.WriteLine($"RECORD: traces={traces.Count} control=1 failed={failed}");
+// Control for the field assertion: a wrong expected field must show up as a mismatch.
+var fieldControl = Replay(new[] { "commit:l", "field?WRONG" });
+var fieldControlCaught = fieldControl.Contains("<FIELD is [l]");
+Console.WriteLine($"{(fieldControlCaught ? "PASS" : "FAIL")} CONTROL a wrong expected field is reported inside the output");
+if (!fieldControlCaught) failed++;
+
+Console.WriteLine($"RECORD: traces={traces.Count} control=2 failed={failed}");
 return failed == 0 ? 0 : 1;

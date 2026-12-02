@@ -48,7 +48,11 @@ else
   fi
 fi
 
-INSTALL_ARGS=(build "$REPO_ROOT/SmartTerminal/SmartTerminal.csproj" -t:Install -c Debug)
+# In Git Bash the project path must be handed over in Windows form: path rewriting is
+# switched off above for adb's sake, and dotnet reads a bare /d/... as an option.
+PROJECT="$REPO_ROOT/SmartTerminal/SmartTerminal.csproj"
+command -v cygpath >/dev/null 2>&1 && PROJECT="$(cygpath -w "$PROJECT")"
+INSTALL_ARGS=(build "$PROJECT" -t:Install -c Debug)
 [ -n "$SERIAL" ] && INSTALL_ARGS+=("-p:AdbTarget=-s $SERIAL")
 if ! dotnet "${INSTALL_ARGS[@]}"; then
   echo "STOP: the build or install failed. The backup is at: ${BACKUP_FILE:-none}" >&2

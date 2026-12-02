@@ -771,8 +771,47 @@ internal class SmartInputEditText : EditText
         {
             outAttrs.InputType = InputTypes.ClassText | InputTypes.TextFlagAutoCorrect;
             outAttrs.ImeOptions = (ImeFlags)((int)ImeAction.None | 0x2000000);
+
+            // Tell the keyboard where the cursor is and what stands before it, at attach
+            // time. Its later questions often arrive on a connection Android has already
+            // replaced ("getExtractedText on inactive InputConnection"), and a keyboard
+            // that believes the field is empty treats every space as a sentence start.
+            var fieldText = Reconciler.FieldText;
+            outAttrs.InitialSelStart = fieldText.Length;
+            outAttrs.InitialSelEnd = fieldText.Length;
+            if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.R)
+                outAttrs.SetInitialSurroundingText(new Java.Lang.String(fieldText));
         }
-        return new SmartInputConnection(this, true, _onInput);
+        Reconciler.ConnectionRestarted();
+        return new SmartInputConnection(this, true, _tracedInput!, Reconciler);
+    }
+
+    // ONE reconciler for the life of this view. Android re-creates the input connection
+    // several times a minute; a reconciler per connection forgot everything each time
+    // (trace 2026-12-02: record=[model] became record=[] at a restart).
+    private SmartTerminal.Input.ImeTextReconciler? _reconciler;
+    private Action<string>? _tracedInput;
+
+    private SmartTerminal.Input.ImeTextReconciler Reconciler
+    {
+        get
+        {
+            if (_reconciler == null)
+            {
+#if DEBUG
+                // Trace what is actually SENT to the shell, so a trace shows calls and effect together.
+                _tracedInput = sent =>
+                {
+                    global::Android.Util.Log.Debug("STIME", $"  -> sent [{sent.Replace("\x7f", "<BS>").Replace("\r", "<CR>")}]");
+                    _onInput(sent);
+                };
+#else
+                _tracedInput = _onInput;
+#endif
+                _reconciler = new SmartTerminal.Input.ImeTextReconciler(_tracedInput);
+            }
+            return _reconciler;
+        }
     }
 
     /// <summary>
@@ -807,20 +846,13 @@ internal class SmartInputConnection : BaseInputConnection
     // Android's callbacks into it. Change the rules there, and add the trace as a test.
     private readonly SmartTerminal.Input.ImeTextReconciler _reconciler;
 
-    public SmartInputConnection(global::Android.Views.View targetView, bool fullEditor, Action<string> onInput)
+    public SmartInputConnection(global::Android.Views.View targetView, bool fullEditor, Action<string> onInput,
+        SmartTerminal.Input.ImeTextReconciler reconciler)
         : base(targetView, fullEditor)
     {
-#if DEBUG
-        // Trace what is actually SENT to the shell, so a trace shows calls and effect together.
-        _onInput = sent =>
-        {
-            global::Android.Util.Log.Debug("STIME", $"  -> sent [{sent.Replace("\x7f", "<BS>").Replace("\r", "<CR>")}]");
-            onInput(sent);
-        };
-#else
+        // Both are owned by the view and outlive this connection.
         _onInput = onInput;
-#endif
-        _reconciler = new SmartTerminal.Input.ImeTextReconciler(_onInput);
+        _reconciler = reconciler;
     }
 
     // Trace of what the keyboard actually calls, in order (logcat tag STIME, Debug builds only):
@@ -862,6 +894,16 @@ internal class SmartInputConnection : BaseInputConnection
             ImeTrace("sendKeyEvent", e.KeyCode.ToString());
             if (e.KeyCode == Keycode.Enter || e.KeyCode == Keycode.Tab)
                 _reconciler.NoteLineKey();
+            if (e.KeyCode == Keycode.Del)
+            {
+                // Through the reconciler, so the field it reports loses the character too.
+                _reconciler.BackspaceKey();
+                return true;
+            }
+        }
+        else if (e?.Action == KeyEventActions.Up && e.KeyCode == Keycode.Del)
+        {
+            return true;
         }
         if (TranslateKeyEvent(e, _onInput))
             return true;
@@ -957,6 +999,13 @@ internal class SmartInputConnection : BaseInputConnection
         return true;
     }
 
+    public override bool SetComposingRegion(int start, int end)
+    {
+        ImeTrace("setComposingRegion", start + ".." + end);
+        _reconciler.SetComposingRegion(start, end);
+        return true;
+    }
+
     public override bool DeleteSurroundingText(int beforeLength, int afterLength)
     {
         ImeTrace("deleteSurroundingText", beforeLength + "/" + afterLength);
@@ -970,8 +1019,8 @@ internal class SmartInputConnection : BaseInputConnection
     // it attaches. BaseInputConnection answers that with null. SwiftKey then logs
     // "could not obtain extracted text / onStartInput event aborted" (read off the phone
     // 2026-12-02) and drops to a letter-by-letter mode with no prediction bar and no
-    // swipe. So answer, and answer consistently everywhere: the field holds the word
-    // being composed and nothing else.
+    // swipe. So answer, and answer consistently everywhere: the field holds the text
+    // that was recently delivered to the shell, with the cursor at its end.
 
     public override ExtractedText? GetExtractedText(ExtractedTextRequest? request, GetTextFlags flags)
     {

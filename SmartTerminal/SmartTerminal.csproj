@@ -75,6 +75,30 @@
     <AndroidNativeLibrary Include="Native\bash\x86_64\*.so" Abi="x86_64" />
   </ItemGroup>
 
+  <!-- Phone-side tools (briefing CLAUDE.md, bus client, stpkg, tcat). NodeRuntimeService.
+       InstallPhoneHome copies the ones that are missing into the home folder at start, so a
+       wiped home folder gets them back without a cable. isogit.umd.js is fetched by
+       phone-home/fetch-isogit.sh and bundled only when present. -->
+  <ItemGroup>
+    <MauiAsset Include="..\phone-home\CLAUDE.md" LogicalName="phone-home/CLAUDE.md" />
+    <MauiAsset Include="..\phone-home\bus.cjs" LogicalName="phone-home/bus.cjs" />
+    <MauiAsset Include="..\phone-home\bus-http.cjs" LogicalName="phone-home/bus-http.cjs" />
+    <MauiAsset Include="..\phone-home\stpkg.js" LogicalName="phone-home/stpkg.js" />
+    <MauiAsset Include="..\phone-home\tcat.js" LogicalName="phone-home/tcat.js" />
+    <MauiAsset Include="..\phone-home\isogit.umd.js" LogicalName="phone-home/isogit.umd.js" Condition="Exists('..\phone-home\isogit.umd.js')" />
+  </ItemGroup>
+
+  <!-- Native git (Termux BIONIC build, 2 programs + 7 libraries, about 8 MB). NodeRuntimeService
+       links files/bin/git and files/libexec/git-core/* to these and sets the GIT_* variables
+       that replace git's compiled-in Termux paths. Fetched by Native/git/fetch-git.sh; payload
+       gitignored. See ROADMAP "Route 2c". -->
+  <ItemGroup Condition="Exists('Native\git\arm64-v8a\libgit.so')">
+    <AndroidNativeLibrary Include="Native\git\arm64-v8a\*.so" Abi="arm64-v8a" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('Native\git\x86_64\libgit.so')">
+    <AndroidNativeLibrary Include="Native\git\x86_64\*.so" Abi="x86_64" />
+  </ItemGroup>
+
   <!-- Static ripgrep (microsoft/ripgrep-prebuilt, aarch64-musl): Claude Code's search tools.
        The vendored rg can't exec from filesDir (SELinux W^X) so the alias sets
        USE_BUILTIN_RIPGREP=0 and claude uses this one from PATH (bin/rg symlink).

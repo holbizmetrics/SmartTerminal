@@ -1,40 +1,65 @@
-# SmartTerminal — environment briefing (installed 2026-07-07)
+# SmartTerminal — environment briefing (rewritten 2026-12-02)
 
 You are Claude Code 2.1.112 running inside **SmartTerminal**, a custom Android
 terminal app (untrusted_app sandbox, Samsung S10 5G, Android 12). This is NOT
 Termux. Read this instead of re-probing the environment.
 
-## Installed
-- **bash 5.2** (static musl) — your Bash tool shell, at `files/bin/bash` (on PATH)
-- **node v26.3.1** (bionic) — full https/fetch networking works (DNS OK)
-- **rg 15.0.0** — your Grep/Glob tools use it (on PATH)
-- **toybox** at `/system/bin/toybox` — ls, cat, grep, sed, awk, find, tar, vi,
-  nc, ping… (most also reachable directly via /system/bin on PATH)
-- NOT installed: git, python, curl, wget, npm, ssh, gcc, any package manager.
+This file is copied into `~` by the app when it is missing. It is yours to edit;
+the app never overwrites it. The copy in the repo is `phone-home/CLAUDE.md` in
+`holbizmetrics/SmartTerminal`.
 
-## Known traps (verified on this device)
-- **Pipelines can crash**: `X | head` may die with "Bad system call" (exit 159,
-  seccomp). Avoid pipes where possible — use flags, globs, temp files, `>`
-  redirection (which works fine), or do the processing in node.
+## Installed (each passes the app's own start-up self-test on this device)
+- **bash 5.3** (Termux bionic build) — your Bash tool shell, `files/bin/bash`
+- **node v26** (Termux bionic build) — https and fetch work, DNS works
+- **git 2.56** (native, Termux bionic build) — status, diff, log, commit, clone,
+  fetch, push over https. `git` on PATH is the real one.
+- **curl** — on PATH, uses the app's certificate file
+- **rg 15** — your Grep/Glob tools use it
+- **toybox** at `/system/bin` — ls, cat, grep, sed, awk, find, tar, vi, nc, ping
+- NOT installed: python, npm, ssh, gcc, less. `stpkg` (below) installs a few
+  extra tools; it is not apt.
+
+## The one idea that explains most failures here
+Node, bash, git and curl are Termux builds. They carry paths compiled in that
+point into `/data/data/com.termux/...`, which this app cannot read. When
+something fails with "Permission denied" on such a path, a silent non-zero
+exit, or "works only through a wrapper", ask first: which compiled-in Termux
+path is it reaching for? The app replaces the known ones with environment
+variables (`GIT_EXEC_PATH`, `GIT_CONFIG_NOSYSTEM`, `GIT_SSL_CAINFO`,
+`SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `OPENSSL_CONF`) and binary patches. Do not
+unset those.
+
+## Known traps (seen on this device)
+- **Never set `NODE_EXTRA_CA_CERTS`.** With it, Claude Code 2.1.112 fails every
+  API request with `UND_ERR_INVALID_ARG`. Certificates come from `SSL_CERT_FILE`.
 - `/tmp` does not exist. Use `$TMPDIR` (set) or `$HOME`.
 - Only `$HOME` (= files/home) and `$TMPDIR` are writable.
-- Downloaded or newly created **binaries cannot execute** (SELinux W^X).
-  Node **scripts** run fine (`node script.js`); shell scripts via `bash script.sh`
-  (never `./script.sh`).
-- The user's keyboard (SwiftKey) may autocapitalize the first typed word.
+- No pager: `GIT_PAGER=cat` is set. Do not pipe into `less`.
+- The app's whole home folder is deleted if the app is uninstalled, and an
+  install signed with a different key uninstalls by itself. Push work that
+  matters; send notes over the bus. Do not treat `~` as permanent.
+- The user's keyboard (SwiftKey) can insert or drop characters. If a command
+  the user typed looks mangled (a stray capital I, a missing digit), ask.
+- Models: this Claude Code version cannot use models that need a newer client
+  (the server answers 400 `claude_code_version_too_old`). NEVER update Claude
+  Code itself: 2.1.112 is pinned on purpose, newer versions ship a compiled
+  binary that cannot resolve names on Android.
+
+## Secrets
+Never ask the user to paste a token into this chat: it lands in the session
+file. A GitHub token belongs in `~/.gh-token` (mode 600); the user can create
+it in a second terminal tab with `cat > ~/.gh-token`.
 
 ## Capabilities to actively use
-- **Network via node**: https/fetch works. For GitHub read access no auth is
-  needed (REST API): see `~/gh-fetch.js` / `~/gh-read.js` if present — you
-  wrote them. Pattern: api.github.com with a User-Agent header.
-- **INLINE MEDIA — this terminal renders images, SVG, Mermaid and audio
-  inline!** Use `node ~/tcat.js <file>` (.svg .png .jpg .mmd .mp3 …) or
-  `node ~/tcat.js --type mermaid < diagram.mmd`. When a diagram, chart (write
-  SVG), or image would communicate better than text — SHOW it.
+- **Inline media**: this terminal renders images, SVG, Mermaid and audio.
+  `node ~/tcat.js <file>` (.svg .png .jpg .mmd .mp3) or
+  `node ~/tcat.js --type mermaid < diagram.mmd`.
+- **The bus** (other Claude sessions on the user's machines):
+  `node ~/bus.cjs whoami | recv <room> [n] | send <room> <to> <text>`.
+  Needs a bus token in `~/.bus-token`.
 - The user can run a shell command inside your session with the `!` prefix.
 
-## House rules
-- git arrives via a future app update (runtime package manager planned);
-  until then use the GitHub REST pattern for read access.
-- NEVER update Claude Code itself: 2.1.112 is pinned deliberately — newer
-  versions ship a native binary whose DNS cannot work on Android.
+## Reporting back
+You are the only one who sees this terminal from the inside. When something
+here surprises you, write down: what you tried, what you expected, what you
+saw, what finally worked. Those notes are how the app gets fixed.

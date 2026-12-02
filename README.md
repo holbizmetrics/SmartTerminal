@@ -107,6 +107,8 @@ from `SmartTerminal/`, before building:
 bash Native/bash/fetch-bash.sh arm64-v8a       # bash 5.3 + its libraries (Termux, bionic)
 bash Native/node/fetch-node-libs.sh arm64-v8a  # Node + its libraries (Termux), about 95 MB
 bash Native/rg/fetch-rg.sh                     # ripgrep
+bash Native/git/fetch-git.sh arm64-v8a         # native git 2.56 + curl + their libraries (Termux), about 8 MB
+bash ../phone-home/fetch-isogit.sh              # git library for the phone's bus client (phone-home/bus.cjs)
 bash claude-js/fetch-claude-js.sh              # Claude Code 2.1.112 (needs npm)
 ```
 
@@ -119,8 +121,8 @@ started once:
 adb logcat -d -s SmartTerminal.Node
 ```
 
-A complete build logs five lines ending in `OK`: bash self-test, rg self-test,
-node self-test, certificate export, claude self-test. A line saying
+A complete build logs six lines ending in `OK`: bash self-test, rg self-test,
+git self-test, node self-test, certificate export, claude self-test. A line saying
 `node unavailable` or `not bundled` names what is missing.
 
 Two things that broke on 2026-12-02 and how to recognise them:
@@ -130,13 +132,18 @@ Two things that broke on 2026-12-02 and how to recognise them:
   `Services/NodeRuntimeService.cs` (it lists 78 and 79 today).
 - **Claude Code prints `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`**: Node is not using
   its built-in certificate list. The app now writes that list to
-  `files/etc/cacert.pem` at start and sets `NODE_EXTRA_CA_CERTS` and
-  `SSL_CERT_FILE`. By hand, in the terminal:
+  `files/etc/cacert.pem` at start and sets `SSL_CERT_FILE`. By hand, in the
+  terminal:
 
   ```bash
   node -p 'require("tls").rootCertificates.join("\n")' > ../ca.pem
-  export NODE_EXTRA_CA_CERTS=$HOME/../ca.pem
+  export SSL_CERT_FILE=$HOME/../ca.pem
   ```
+- **Claude Code starts, then every request fails with
+  `API Error: Unable to connect to API (UND_ERR_INVALID_ARG)`**: the variable
+  `NODE_EXTRA_CA_CERTS` is set. Claude Code 2.1.112 reacts to it by building
+  its own connection object, which this Node refuses. `unset
+  NODE_EXTRA_CA_CERTS` and start `claude` again. Do not set it in this app.
 
 ### Updating the app without losing the phone's environment
 
