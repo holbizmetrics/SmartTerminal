@@ -32,6 +32,12 @@ public static class NodeRuntimeService
         ("libicudata.so.78",  "libicudata.so"),
         ("libicui18n.so.78",  "libicui18n.so"),
         ("libicuuc.so.78",    "libicuuc.so"),
+        // bash (Native/bash/fetch-bash.sh). Its own NEEDED list is
+        // libandroid-support.so, libreadline.so.8, libiconv.so, libdl.so, libc.so;
+        // only the versioned two need a link, and libdl/libc come from bionic.
+        // libncursesw.so.6 is pulled in transitively by readline.
+        ("libreadline.so.8",  "libreadline.so"),
+        ("libncursesw.so.6",  "libncursesw.so"),
     };
 
     public static bool NodeAvailable { get; private set; }
@@ -71,11 +77,18 @@ public static class NodeRuntimeService
             foreach (var (link, target) in SonameLinks)
                 EnsureSymlink(Path.Combine(libDir, link), Path.Combine(nativeDir, target));
 
-            // bin/bash -> libbash.so (static musl build). Claude Code's shell detection
-            // (cli.js NzY) requires a shell whose PATH STRING contains "bash"/"zsh" —
-            // mksh can never qualify — and probes `which bash` + $SHELL. The symlink
-            // satisfies both; SHELL is set below. pty.c takes its shell as an explicit
-            // parameter, so the terminal itself stays mksh.
+            // bin/bash -> libbash.so (Termux BIONIC build; the old static-musl bash died
+            // with SIGSYS on every pipeline because musl's stat/access go through the
+            // seccomp-blocked statx/faccessat2 — see fetch-bash.sh). Claude Code's shell
+            // detection (cli.js NzY) requires a shell whose PATH STRING contains
+            // "bash"/"zsh" — mksh can never qualify — and probes `which bash` + $SHELL.
+            // The symlink satisfies both; SHELL is set below. pty.c takes its shell as an
+            // explicit parameter, so the terminal itself stays mksh.
+            //
+            // bash loads libreadline/libncursesw/libiconv/libandroid-support out of
+            // LD_LIBRARY_PATH (set below). Its ELF carries a Termux DT_RUNPATH we cannot
+            // reach, but that is harmless and needs no patchelf: RUNPATH (unlike the older
+            // RPATH) is searched AFTER LD_LIBRARY_PATH, so our dirs win. Device-verified.
             string bashLib = Path.Combine(nativeDir, "libbash.so");
             bool bashPresent = File.Exists(bashLib);
             string bashBin = Path.Combine(binDir, "bash");
