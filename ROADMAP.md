@@ -254,18 +254,24 @@ EACCES` for any `exec`/`execSync`/`spawn({shell:true})`. Claude Code runs settin
 through that shell, so every hook fails as a non-blocking error — a SessionStart hook never
 ran in 5+ sessions while looking configured. Same call with `{shell:"/system/bin/sh"}`
 succeeds. Fix: build node with `/system/bin/sh` (or the app's own prefix) as default shell.
-*F1 fix WRITTEN 2026-12-02, NOT yet run on a real libnode.so:* `Native/node/patch-node-shell.py`
-rewrites the quoted literal in place to `"/system/bin/" + 24×"/" + "sh"` (same 38 bytes; the
-kernel collapses repeated slashes), called from `fetch-node-libs.sh` right after the copy. Self-test
-8/8, incl. the negative case (a node WITHOUT the literal exits 1 instead of shipping unpatched).
-Not done: (a) run against a real Termux node: the cloud box that wrote it could not reach
-packages.termux.dev; (b) on device, `node -e "require('child_process').execSync('echo ok')"`
-must print ok and the SessionStart hook must run; (c) open risk: if V8 rejects node's built-in
-code cache for the edited source it should recompile silently. Check (b) for exactly that.
-An ALREADY-fetched libnode.so is unpatched until the fetch script re-runs, or run
-`python3 patch-node-shell.py <abi>/libnode.so` on it.
-**Bionic bash: not started.** It needs Termux's bash .deb to read which libraries it loads
-(readline/ncurses sonames) before `fetch-bash.sh` can be rewritten. Not reachable from that box.
+*F1 fix: patch written 2026-12-02 (`74ce32d`) and TESTED ON DEVICE the same day (phone-claude,
+bus `3e2b5e88`, S10 5G / Android 12 / kernel 4.14) -- on a COPY of the live libnode.so, node v26.3.1.*
+`Native/node/patch-node-shell.py` rewrites the quoted literal in place to `"/system/bin/" + 24×"/" + "sh"`
+(same 38 bytes), called from `fetch-node-libs.sh` right after the copy; fails the fetch if the literal
+is missing. Device results: self-test 8/8; `patched=1 already_patched=0
+other_termux_prefix_uses_left=20`; negative control (stock node) `execSync('echo ok')` ->
+`spawnSync /data/data/com.termux/files/usr/bin/sh EACCES`; patched copy, same env, NO `shell:`
+option -> `ok`, exit 0; `spawn({shell:true})` and async `exec` also OK; `$0` reads back
+`/system/bin/////////////////////////sh`; stderr empty -- no V8 code-cache complaint (open risk (c)
+closed). **Still owed:** (1) the patched libnode.so inside a built APK -- the live binary under
+/data/app/... is read-only, so this ships only via the build (re-run the fetch, or run
+`python3 patch-node-shell.py <abi>/libnode.so` on an already-fetched one); (2) on that build, a
+settings.json SessionStart hook actually runs. The 20 other Termux-prefix strings were left
+untouched on purpose (counted, not audited).
+**Bionic bash: not started.** Assigned to phone-claude (bus `841736d5`, Job B), which has the working
+Termux bionic bash at ~/opt/termux and will read its NEEDED/RUNPATH there; it cannot push to this repo,
+so the files come over the bus and are committed to `claude/gallant-bell-fkOdm`. Phone-claude's advice:
+ship F1 and bionic bash together (the bash swap's per-launch re-apply hook only runs once F1 is in).
 
 **F2 — the app re-creates `files/bin/bash` as a symlink to libbash.so on every launch**,
 overwriting the bionic replacement, so it must be re-applied per session — by a hook, which
