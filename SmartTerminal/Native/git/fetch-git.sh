@@ -82,6 +82,19 @@ for deb in glob.glob(os.path.join(work, "*.deb")):
         if name.startswith("data.tar"):
             with tarfile.open(fileobj=io.BytesIO(data[off+60:off+60+size]), mode="r:*") as tf:
                 members = {m.name.lstrip("./"): m for m in tf.getmembers()}
+                # Every libexec/git-core name that links back to `git` itself. git starts these
+                # by name (git-upload-pack for a local clone, git-receive-pack for a local push);
+                # the app recreates them all as links at start. Shipping only `git` broke every
+                # local clone with "git-upload-pack: inaccessible or not found" (found on the
+                # device 2026-12-03 by the phone session, via PCLA's selftest).
+                core = prefix + "libexec/git-core/"
+                links = sorted(n[len(core):] for n, m in members.items()
+                               if n.startswith(core) and "/" not in n[len(core):]
+                               and (m.issym() or m.islnk()) and os.path.basename(m.linkname) == "git")
+                if links:
+                    with open("git-core-links.txt", "w", newline="\n") as handle:
+                        handle.write("\n".join(links) + "\n")
+                    print("RECORD: git-core-links written=%d e.g. %s" % (len(links), links[:3]))
                 for path, out_name in wanted.items():
                     member = members.get(path)
                     hops = 0

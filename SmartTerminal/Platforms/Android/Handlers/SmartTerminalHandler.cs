@@ -252,8 +252,11 @@ public class SmartTerminalHandler : ViewHandler<SmartTerminalView, FrameLayout>
 
     // --- C# → WebView ---
 
+    private readonly SmartTerminal.Input.BracketedPasteTracker _pasteMode = new();
+
     private void WriteToTerminal(string data)
     {
+        lock (_pasteMode) _pasteMode.ObserveOutput(data);
         var base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(data));
         MainThread.BeginInvokeOnMainThread(() =>
         {
@@ -405,7 +408,7 @@ public class SmartTerminalHandler : ViewHandler<SmartTerminalView, FrameLayout>
                         {
                             // Inject the file path into the terminal
                             var safePath = SanitizePasteContent(path);
-                            var bracketed = "\x1b[200~" + safePath + "\x1b[201~";
+                            string bracketed; lock (_pasteMode) bracketed = _pasteMode.Wrap(safePath);
                             _termView?.RaiseInputReceived(bracketed);
                             return;
                         }
@@ -418,9 +421,10 @@ public class SmartTerminalHandler : ViewHandler<SmartTerminalView, FrameLayout>
             if (!string.IsNullOrEmpty(text))
             {
                 var safeText = SanitizePasteContent(text);
-                var bracketed = "\x1b[200~" + safeText + "\x1b[201~";
+                string bracketed; bool markers;
+                lock (_pasteMode) { bracketed = _pasteMode.Wrap(safeText); markers = _pasteMode.MarkersWanted; }
                 _termView?.RaiseInputReceived(bracketed);
-                PasteTrace($"sent {safeText.Length} characters (view attached={_termView != null})");
+                PasteTrace($"sent {safeText.Length} characters (markers={markers}, view attached={_termView != null})");
             }
             else
             {

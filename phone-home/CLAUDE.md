@@ -29,6 +29,13 @@ variables (`GIT_EXEC_PATH`, `GIT_CONFIG_NOSYSTEM`, `GIT_SSL_CAINFO`,
 `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `OPENSSL_CONF`) and binary patches. Do not
 unset those.
 
+This does NOT mean a Termux package is unusable: it means you supply the path
+it was built with. Termux packages are the RIGHT source on this device; builds
+for ordinary Linux (glibc, e.g. python-build-standalone) cannot start at all,
+there is no `/lib/ld-linux-aarch64.so.1` here. Proven on this phone
+2026-12-02: Termux's python 3.14 ran PCLA's selftest green once `PYTHONHOME`
+pointed at the unpacked folder and its `lib` was on `LD_LIBRARY_PATH`.
+
 ## Known traps (seen on this device)
 - **Never set `NODE_EXTRA_CA_CERTS`.** With it, Claude Code 2.1.112 fails every
   API request with `UND_ERR_INVALID_ARG`. Certificates come from `SSL_CERT_FILE`.
@@ -40,10 +47,16 @@ unset those.
   matters; send notes over the bus. Do not treat `~` as permanent.
 - The user's keyboard (SwiftKey) can insert or drop characters. If a command
   the user typed looks mangled (a stray capital I, a missing digit), ask.
-- Models: this Claude Code version cannot use models that need a newer client
-  (the server answers 400 `claude_code_version_too_old`). NEVER update Claude
-  Code itself: 2.1.112 is pinned on purpose, newer versions ship a compiled
-  binary that cannot resolve names on Android.
+- Models: `claude` (2.1.112) cannot use models that need a newer client (the
+  server answers 400 `claude_code_version_too_old`). For those, use
+  `claude-new`: Anthropic's linux-arm64 **2.1.334** build, run on the app's own
+  glibc via a patchelf-repointed loader, its own config at `~/.claude-new`;
+  names resolve through `files/resolv.conf`, which glibc was patched to read.
+  It reaches current models as a real current client. Never forge the client
+  version (a proxy rewriting it was tried on 2026-12-02 and is not used). Do not
+  update or swap either binary yourself: `claude-new` is a hand-built TRIAL until
+  the app installs it. (Paragraph by the phone session, 909675b, corrected on
+  the desktop: the launcher is `claude-new`, and the DNS fix is the patched glibc.)
 
 ## Secrets
 Never ask the user to paste a token into this chat: it lands in the session

@@ -168,5 +168,37 @@ var fieldControlCaught = fieldControl.Contains("<FIELD is [l]");
 Console.WriteLine($"{(fieldControlCaught ? "PASS" : "FAIL")} CONTROL a wrong expected field is reported inside the output");
 if (!fieldControlCaught) failed++;
 
-Console.WriteLine($"RECORD: traces={traces.Count} control=2 failed={failed}");
+// ---- Paste markers: wrapped only while the program has asked for them ----
+int pasteChecks = 0;
+void PasteCheck(string name, bool ok)
+{
+    pasteChecks++;
+    Console.WriteLine((ok ? "PASS " : "FAIL ") + "PASTE " + name);
+    if (!ok) failed++;
+}
+{
+    const string esc = "\u001b";
+    var plainShell = new SmartTerminal.Input.BracketedPasteTracker();
+    plainShell.ObserveOutput("$ ");
+    PasteCheck("NEGATIVE: a shell that never asked gets the bare text (device 2026-12-02)",
+        plainShell.Wrap("export A=1") == "export A=1");
+
+    var asking = new SmartTerminal.Input.BracketedPasteTracker();
+    asking.ObserveOutput("prompt" + esc + "[?2004h");
+    PasteCheck("a program that switched the mode on gets the markers",
+        asking.Wrap("x") == esc + "[200~x" + esc + "[201~");
+    asking.ObserveOutput(esc + "[?2004l");
+    PasteCheck("switching the mode off stops the markers", asking.Wrap("x") == "x");
+
+    var split = new SmartTerminal.Input.BracketedPasteTracker();
+    split.ObserveOutput("abc" + esc + "[?20");
+    split.ObserveOutput("04h rest");
+    PasteCheck("a switch cut across two output chunks is still seen", split.MarkersWanted);
+
+    var both = new SmartTerminal.Input.BracketedPasteTracker();
+    both.ObserveOutput(esc + "[?2004h middle " + esc + "[?2004l");
+    PasteCheck("on then off in one chunk: the last switch wins", !both.MarkersWanted);
+}
+
+Console.WriteLine($"RECORD: traces={traces.Count} control=2 paste_checks={pasteChecks} failed={failed}");
 return failed == 0 ? 0 : 1;

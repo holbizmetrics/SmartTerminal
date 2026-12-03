@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\..\SmartTerminal\Input\ImeTextReconciler.cs" Link="ImeTextReconciler.cs" />
+    <Compile Include="..\..\..\SmartTerminal\Input\BracketedPasteTracker.cs" Link="BracketedPasteTracker.cs" />
   </ItemGroup>
 
 </Project>

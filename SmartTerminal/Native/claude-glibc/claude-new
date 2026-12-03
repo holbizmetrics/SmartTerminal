@@ -1,0 +1,23 @@
+#!/system/bin/sh
+# claude-new: TRIAL launcher for Claude Code 2.1.334 (Anthropic's linux-arm64 build, run on our
+# own copy of Termux's glibc; loader repointed with patchelf). Written 2026-12-03.
+# It uses its OWN settings folder (~/.claude-new), so the working `claude` (2.1.112) and its
+# login are not touched. To remove the trial: delete this file and files/cc-native-trial.
+F=/data/data/com.holger.smartterminal/files
+T="$F/cc-native-trial"
+# The app's native library folder changes with every install; find it through an app link.
+N=$(dirname "$(readlink "$F/bin/git")")
+export TMPDIR="${TMPDIR:-$F/tmp}"            # Android has no /tmp (seen: EROFS mkdir '/tmp')
+# A private folder for its session sockets. Without it, Claude Code fell back to /data/user/0
+# (owner 1000, mode 0771) and switched cross-session messaging off (seen 2026-12-03).
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$F/run}"
+mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+export CLAUDE_CONFIG_DIR="$HOME/.claude-new"
+export DISABLE_AUTOUPDATER=1                  # this trial is pinned; an update would replace the patched binary
+export BROWSER="$N/libbrowseropener.so"       # login opens the system browser
+# Android has no /etc/resolv.conf; this preload hands Bun's resolver public nameservers.
+export BUN_OPTIONS="--preload $T/setdns.js${BUN_OPTIONS:+ $BUN_OPTIONS}"
+# LD_LIBRARY_PATH is KEPT: the bash/git/node that Claude starts need the app's libraries.
+# glibc's loader looks for libc.so.6, libm.so.6, ...; the app's bionic libraries are named
+# libc.so, libm.so, so the two sets cannot be confused.
+LD_PRELOAD= exec "$T/versions/2.1.334" "$@"

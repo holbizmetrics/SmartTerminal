@@ -109,6 +109,7 @@ bash Native/node/fetch-node-libs.sh arm64-v8a  # Node + its libraries (Termux), 
 bash Native/rg/fetch-rg.sh                     # ripgrep
 bash Native/git/fetch-git.sh arm64-v8a         # native git 2.56 + curl + their libraries (Termux), about 8 MB
 bash ../phone-home/fetch-isogit.sh              # git library for the phone's bus client (phone-home/bus.cjs)
+bash Native/python/fetch-python.sh             # PRELIMINARY Python 3.13.11 (one Cosmopolitan file, ~55 MB, sha256-pinned)
 bash claude-js/fetch-claude-js.sh              # Claude Code 2.1.112 (needs npm)
 ```
 
@@ -121,9 +122,42 @@ started once:
 adb logcat -d -s SmartTerminal.Node
 ```
 
-A complete build logs six lines ending in `OK`: bash self-test, rg self-test,
-git self-test, node self-test, certificate export, claude self-test. A line saying
-`node unavailable` or `not bundled` names what is missing.
+A complete build logs seven lines ending in `OK`: bash self-test, rg self-test,
+git self-test, node self-test, certificate export, claude self-test, python self-test.
+A line saying `node unavailable` or `not bundled` names what is missing.
+
+**Python is preliminary** (decided 2026-12-03, to be replaced). It is CPython 3.13.11 as a
+single Cosmopolitan file from `metaist/cosmo-python` (MIT), plus a DNS shim
+(`Native/python/sitecustomize.py`) because Android has no `/etc/resolv.conf`. Pure-Python
+packages and `pip install --user` work. Compiled extension modules (numpy, cryptography,
+Pillow, ...) cannot load. PCLA's selftest under it on the device (2026-12-03, by the phone
+session): 49/56 at first; the two subprocess failures were not Python at all but missing git
+helper links (`git-upload-pack: inaccessible or not found`, now fixed for all 146 names, see
+`Native/git/git-core-links.txt`). With the links: 53/56, the remaining three are PCLA content,
+not the phone. The likely successor is Termux's bionic CPython, which can load extensions.
+
+### Current Claude Code (`claude-new`, TRIAL, 2026-12-03)
+
+The bundled `claude` is 2.1.112, the last pure-JavaScript release. Newer releases are one
+native linux-arm64 program built against glibc, which Android does not have. On the S10 this
+now runs, by hand, as `claude-new` (2.1.334, logged in, Opus 5.5 answering). It is not yet
+installed by the app; the launcher is `Native/claude-glibc/claude-new`. What it took, each
+found by the step failing on the device:
+
+1. Anthropic's official binary (`downloads.claude.ai/claude-code-releases/<ver>/linux-arm64/claude`,
+   checked against that release's `manifest.json`) plus Termux's glibc libraries, with the
+   binary's loader repointed by `patchelf` to our copy (recipe: ferrumclaudepilgrim/claude-code-android).
+2. `TMPDIR` set to the app's folder: Android has no `/tmp` (`EROFS mkdir '/tmp'`).
+3. glibc's own name lookup reads `resolv.conf`, `hosts`, `nsswitch.conf` from a compiled-in
+   Termux path. The DNS preload alone was not enough (`EAI_AGAIN`); the 24 `.../glibc/etc/`
+   paths in `libc.so.6` are rewritten, same length, to `/data/data/com.holger.smartterminal/files/`,
+   where those three files now live.
+4. `XDG_RUNTIME_DIR` set to a private folder (`files/run`, mode 700), otherwise cross-session
+   messaging switches itself off.
+
+It keeps its own settings in `~/.claude-new`, so the working `claude` is untouched. Next: an
+installer in the app, so a fresh install gets it too (the binary is ~400 MB, so it is
+downloaded on the phone, never bundled).
 
 Two things that broke on 2026-12-02 and how to recognise them:
 

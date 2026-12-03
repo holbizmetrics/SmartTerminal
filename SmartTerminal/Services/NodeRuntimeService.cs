@@ -128,8 +128,34 @@ public static class NodeRuntimeService
                 Directory.CreateDirectory(gitTemplateDir);
                 EnsureSymlink(Path.Combine(binDir, "git"), gitLib);
                 EnsureSymlink(Path.Combine(gitExecDir, "git"), gitLib);
-                EnsureSymlink(Path.Combine(gitExecDir, "git-remote-http"), gitRemoteLib);
-                EnsureSymlink(Path.Combine(gitExecDir, "git-remote-https"), gitRemoteLib);
+                foreach (var transport in new[] { "git-remote-http", "git-remote-https", "git-remote-ftp", "git-remote-ftps" })
+                    EnsureSymlink(Path.Combine(gitExecDir, transport), gitRemoteLib);
+
+                // All helper names that are really `git` itself (git-upload-pack, git-receive-pack,
+                // ... 146 in git 2.56). git starts them by name; with only `git` linked, every LOCAL
+                // clone failed with "git-upload-pack: inaccessible or not found" (device 2026-12-03).
+                // The list comes from the Termux package, written by Native/git/fetch-git.sh.
+                int linked = 0;
+                using (var list = OpenAssetOrNull("git/git-core-links.txt"))
+                {
+                    if (list == null)
+                    {
+                        Android.Util.Log.Error(Tag, "git-core: helper list not bundled -- local clone/push will fail");
+                    }
+                    else
+                    {
+                        using var reader = new StreamReader(list);
+                        string? name;
+                        while ((name = reader.ReadLine()) != null)
+                        {
+                            name = name.Trim();
+                            if (name.Length == 0 || name.Contains('/')) continue;
+                            EnsureSymlink(Path.Combine(gitExecDir, name), gitLib);
+                            linked++;
+                        }
+                    }
+                }
+                Android.Util.Log.Info(Tag, $"git-core: helper links={linked} e.g. git-upload-pack present={File.Exists(Path.Combine(gitExecDir, "git-upload-pack"))}");
             }
 
             // curl (the program) comes with the git payload; its library is git's anyway.
@@ -197,6 +223,9 @@ public static class NodeRuntimeService
 
             SetupClaude(filesDir, homeDir, nativeDir);
             InstallPhoneHome(homeDir, binDir);
+            if (InstallPython(filesDir, binDir))
+                ToolSelfTest("python", Path.Combine(binDir, "python3"),
+                    "-c \"import sys, ssl, json, subprocess, hashlib; print(sys.version.split()[0])\"");
         }
         catch (Exception ex)
         {
@@ -268,6 +297,99 @@ public static class NodeRuntimeService
         Android.Util.Log.Info(Tag, $"phone-home: files={names.Length} copied={copied} kept={kept} not_bundled={notBundled}");
     }
 
+    /// <summary>
+    /// PRELIMINARY Python (operator decision 2026-12-03, to be replaced later): CPython 3.13.11
+    /// as a single Cosmopolitan "APE" file, the build the phone session got running first.
+    /// Pure-Python packages and pip work; compiled extension modules do NOT (Cosmopolitan libc
+    /// has no dlopen). See Native/python/fetch-python.sh for the source and the pin.
+    ///
+    /// The file is not ELF. The kernel refuses it (ENOEXEC) and the shell then runs its
+    /// built-in loader stub, so it is always started through the sh wrapper written here,
+    /// never directly. The wrapper also puts our site folder on PYTHONPATH, which loads
+    /// sitecustomize.py: Android has no /etc/resolv.conf and Cosmopolitan's resolver cannot
+    /// be pointed elsewhere, so the shim resolves names itself over UDP (written and tested
+    /// on the device by the phone session, 2026-12-03).
+    /// </summary>
+    private static bool InstallPython(string filesDir, string binDir)
+    {
+        try
+        {
+            string pyDir = Path.Combine(filesDir, "python");
+            string siteDir = Path.Combine(pyDir, "site");
+            string exe = Path.Combine(pyDir, "python.com");
+            Directory.CreateDirectory(siteDir);
+
+            using (var asset = OpenAssetOrNull("python/python.com"))
+            {
+                if (asset == null)
+                {
+                    Android.Util.Log.Info(Tag, "python: not bundled (run Native/python/fetch-python.sh before building)");
+                    return false;
+                }
+                // Asset streams cannot report their length, so a marker names the unpacked build.
+                // Change PythonBuild together with the pin in fetch-python.sh.
+                const string PythonBuild = "cpython-3.13.11-cosmo-20260119 sha256:44d6932b";
+                string marker = Path.Combine(pyDir, "build.txt");
+                bool current = File.Exists(exe) && File.Exists(marker) && File.ReadAllText(marker) == PythonBuild;
+                if (!current)
+                {
+                    using (var output = File.Create(exe + ".tmp"))
+                        asset.CopyTo(output);
+                    File.Move(exe + ".tmp", exe, overwrite: true);
+                    File.WriteAllText(marker, PythonBuild);
+                    Android.Util.Log.Info(Tag, $"python: unpacked {PythonBuild}");
+                }
+            }
+            Android.Systems.Os.Chmod(exe, 0x1ED); // 0755
+
+            using (var shim = OpenAssetOrNull("python/sitecustomize.py"))
+            {
+                if (shim != null)
+                {
+                    using var output = File.Create(Path.Combine(siteDir, "sitecustomize.py"));
+                    shim.CopyTo(output);
+                }
+                else
+                {
+                    Android.Util.Log.Error(Tag, "python: sitecustomize.py not bundled -- host names will not resolve");
+                }
+            }
+
+            // Started THROUGH sh, not exec'd directly: the file begins with "MZqFpD='" (a Windows
+            // header that is also a valid shell line), and mksh's exec refuses it outright
+            // ("not executable: magic 4D5A", device 2026-12-03). sh runs that shell prefix, which
+            // starts the real program. The phone session's own wrapper worked only because it
+            // went through `env`, whose exec falls back to sh on its own.
+            string wrapper = "#!/system/bin/sh\n" +
+                $"PYTHONPATH=\"{siteDir}${{PYTHONPATH:+:$PYTHONPATH}}\" exec /system/bin/sh {exe} \"$@\"\n";
+            foreach (var name in new[] { "python3", "python" })
+            {
+                string path = Path.Combine(binDir, name);
+                if (!File.Exists(path) || File.ReadAllText(path) != wrapper)
+                    File.WriteAllText(path, wrapper);
+                Android.Systems.Os.Chmod(path, 0x1ED);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Error(Tag, $"python: install failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static Stream? OpenAssetOrNull(string logicalName)
+    {
+        try
+        {
+            return Microsoft.Maui.Storage.FileSystem.OpenAppPackageFileAsync(logicalName).GetAwaiter().GetResult();
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
+
     private static void SetupClaude(string filesDir, string homeDir, string nativeDir)
     {
         if (!NodeAvailable)
@@ -306,6 +428,23 @@ public static class NodeRuntimeService
             File.WriteAllText(rc, rcBody);
         Android.Systems.Os.Setenv("ENV", rc, true);
         Environment.SetEnvironmentVariable("ENV", rc);
+
+        // The alias exists only in an interactive mksh. A script (`sh probe.sh`), bash, or a
+        // Claude Code Bash tool call found no `claude` at all: "claude: inaccessible or not
+        // found" (seen on the device 2026-12-02). A real launcher on PATH works everywhere.
+        try
+        {
+            string launcher = Path.Combine(filesDir, "bin", "claude");
+            string launcherBody = "#!/system/bin/sh\n" +
+                $"USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 {browserEnv}exec {nodePath} {cliJs} \"$@\"\n";
+            if (!File.Exists(launcher) || File.ReadAllText(launcher) != launcherBody)
+                File.WriteAllText(launcher, launcherBody);
+            Android.Systems.Os.Chmod(launcher, 0x1ED); // 0755
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Error(Tag, $"claude launcher not written: {ex.Message}");
+        }
 
         ClaudeAvailable = ClaudeSelfTest(nodePath, cliJs);
     }

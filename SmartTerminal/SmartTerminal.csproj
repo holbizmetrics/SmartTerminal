@@ -88,12 +88,26 @@
     <MauiAsset Include="..\phone-home\isogit.umd.js" LogicalName="phone-home/isogit.umd.js" Condition="Exists('..\phone-home\isogit.umd.js')" />
   </ItemGroup>
 
+  <!-- PRELIMINARY Python: CPython 3.13.11 as one Cosmopolitan file (~55 MB), pinned by sha256 in
+       Native/python/fetch-python.sh; gitignored, bundled only when fetched. sitecustomize.py is
+       the DNS shim (committed). NodeRuntimeService.InstallPython unpacks both and writes
+       files/bin/python3. No compiled extension modules with this build. -->
+  <ItemGroup Condition="Exists('Native\python\python-3.13.11-cosmo.com')">
+    <MauiAsset Include="Native\python\python-3.13.11-cosmo.com" LogicalName="python/python.com" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('Native\python\sitecustomize.py')">
+    <MauiAsset Include="Native\python\sitecustomize.py" LogicalName="python/sitecustomize.py" />
+  </ItemGroup>
+
   <!-- Native git (Termux BIONIC build, 2 programs + 7 libraries, about 8 MB). NodeRuntimeService
        links files/bin/git and files/libexec/git-core/* to these and sets the GIT_* variables
        that replace git's compiled-in Termux paths. Fetched by Native/git/fetch-git.sh; payload
        gitignored. See ROADMAP "Route 2c". -->
   <ItemGroup Condition="Exists('Native\git\arm64-v8a\libgit.so')">
     <AndroidNativeLibrary Include="Native\git\arm64-v8a\*.so" Abi="arm64-v8a" />
+  </ItemGroup>
+  <ItemGroup>
+    <MauiAsset Include="Native\git\git-core-links.txt" LogicalName="git/git-core-links.txt" />
   </ItemGroup>
   <ItemGroup Condition="Exists('Native\git\x86_64\libgit.so')">
     <AndroidNativeLibrary Include="Native\git\x86_64\*.so" Abi="x86_64" />

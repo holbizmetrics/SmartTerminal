@@ -38,12 +38,26 @@ if [ -z "$BEFORE" ]; then
 else
   mkdir -p "$BACKUP_DIR"
   BACKUP_FILE="$BACKUP_DIR/home-$(date +%Y%m%d-%H%M%S).tar"
+  # The question is "did the archive get everything that existed BEFORE the copy started?".
+  # Comparing counts taken AFTER the copy failed twice on 2026-12-03: a session's bus watcher
+  # kept adding git objects during the copy, so the phone always had more. Files that appear
+  # during the copy are not the backup's job; a file listed before and missing from the
+  # archive is, unless it was deleted meanwhile (lock files).
+  LIST_BEFORE=$(mktemp); LIST_ARCHIVE=$(mktemp); LIST_NOW=$(mktemp)
+  adb_do shell "run-as $PACKAGE find files/home" | tr -d '\r' | sed 's:/$::' | sort > "$LIST_BEFORE"
   adb_do exec-out run-as "$PACKAGE" tar -cf - files/home > "$BACKUP_FILE"
-  ON_PHONE=$(adb_do shell "run-as $PACKAGE find files/home | wc -l" | tr -d '\r ')
-  IN_ARCHIVE=$(tar -tf "$BACKUP_FILE" 2>/dev/null | wc -l | tr -d ' ')
-  echo "BACKUP: on_phone=$ON_PHONE in_archive=$IN_ARCHIVE file=$BACKUP_FILE"
-  if [ "$ON_PHONE" != "$IN_ARCHIVE" ] || [ "$IN_ARCHIVE" = "0" ]; then
-    echo "STOP: the backup does not match the phone. Not installing." >&2
+  tar -tf "$BACKUP_FILE" 2>/dev/null | sed 's:/$::' | sort > "$LIST_ARCHIVE"
+  adb_do shell "run-as $PACKAGE find files/home" | tr -d '\r' | sed 's:/$::' | sort > "$LIST_NOW"
+  # missing = listed before, not in the archive, and still on the phone
+  MISSING=$(comm -23 "$LIST_BEFORE" "$LIST_ARCHIVE" | comm -12 - "$LIST_NOW")
+  N_BEFORE=$(wc -l < "$LIST_BEFORE" | tr -d ' ')
+  N_ARCHIVE=$(wc -l < "$LIST_ARCHIVE" | tr -d ' ')
+  N_MISSING=$(printf '%s' "$MISSING" | grep -c . || true)
+  echo "BACKUP: before_copy=$N_BEFORE in_archive=$N_ARCHIVE missing=$N_MISSING file=$BACKUP_FILE"
+  rm -f "$LIST_BEFORE" "$LIST_ARCHIVE" "$LIST_NOW"
+  if [ "$N_MISSING" != "0" ] || [ "$N_ARCHIVE" = "0" ] || [ "$N_BEFORE" = "0" ]; then
+    printf '%s\n' "$MISSING" | head -5 | sed 's/^/  missing: /' >&2
+    echo "STOP: the backup does not hold everything that was on the phone. Not installing." >&2
     exit 3
   fi
 fi
