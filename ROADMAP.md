@@ -333,11 +333,12 @@ other_termux_prefix_uses_left=20`; negative control (stock node) `execSync('echo
 `spawnSync /data/data/com.termux/files/usr/bin/sh EACCES`; patched copy, same env, NO `shell:`
 option -> `ok`, exit 0; `spawn({shell:true})` and async `exec` also OK; `$0` reads back
 `/system/bin/////////////////////////sh`; stderr empty -- no V8 code-cache complaint (open risk (c)
-closed). **Still owed:** (1) the patched libnode.so inside a built APK -- the live binary under
-/data/app/... is read-only, so this ships only via the build (re-run the fetch, or run
-`python3 patch-node-shell.py <abi>/libnode.so` on an already-fetched one); (2) on that build, a
-settings.json SessionStart hook actually runs. The 20 other Termux-prefix strings were left
-untouched on purpose (counted, not audited).
+closed). **(1) Patched libnode.so inside a built APK: PROVEN 2026-12-03** (reported by the phone's
+SmartTerminal session, measured on the desktop build that has been on the S10 since 2026-12-03): the
+APK's `lib/arm64-v8a/libnode.so` holds the patched `/system/bin/`+24×`/`+`sh` literal 1×, the stock
+Termux sh literal 0×, and 20 other Termux prefixes, as expected. **(2) STILL OPEN: on that build, a
+settings.json SessionStart hook actually runs** -- not tested yet. The 20 other Termux-prefix strings
+were left untouched on purpose (counted, not audited).
 **Bionic bash: written + device-tested 2026-12-02** (phone-claude, bus `b0482bfa`, committed verbatim as
 `d0029b4`; packaging fix in the next commit). `fetch-bash.sh` now fetches Termux bash 5.3.20 + readline,
 ncurses, libiconv, libandroid-support (closure by toybox `readelf -d` AND the index Depends) as APK-legal
@@ -349,9 +350,11 @@ cat`, `command -v node`, bare `node -v`, multi-stage pipe + substitution -- all 
 phone ran it against its own ~/opt/termux libs, NOT from an APK -- and the .csproj bundled only
 libbash.so, so the libs would never have shipped; fixed to bundle `Native/bash/<abi>/*.so` (+ an x86_64
 group). The phone's "first line of every terminal session" rationale was wrong: the terminal pty runs
-/system/bin/sh (TerminalPage.FindShell); this bash is Claude Code's. **Still owed, together with F1:**
-one APK build with both fetch scripts re-run, then on device: a SessionStart hook fires, and the Bash
-tool's `echo hi | cat` works with no hand-swap.
+/system/bin/sh (TerminalPage.FindShell); this bash is Claude Code's. **Bionic bash from the built APK:
+PROVEN 2026-12-03** -- device logcat on the desktop build: `bash self-test OK: 5.3.20(1)-release`
+(reported by the phone's SmartTerminal session). **Still open, with F1 (2):** a SessionStart hook fires
+on that build, and the Bash tool's `echo hi | cat` / `echo "[$(dirname /a/b/c)]"` work with no
+hand-swap -- not yet reported.
 
 **F2 — the app re-creates `files/bin/bash` as a symlink to libbash.so on every launch**,
 overwriting the bionic replacement, so it must be re-applied per session — by a hook, which
