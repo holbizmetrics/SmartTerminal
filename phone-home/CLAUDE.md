@@ -1,6 +1,7 @@
-# SmartTerminal — environment briefing (rewritten 2026-12-02)
+# SmartTerminal — environment briefing (rewritten 2026-12-02, updated 2026-12-03)
 
-You are Claude Code 2.1.112 running inside **SmartTerminal**, a custom Android
+You are Claude Code (2.1.112 via `claude`, or the 2.1.334 trial via
+`claude-new`; see Models below) running inside **SmartTerminal**, a custom Android
 terminal app (untrusted_app sandbox, Samsung S10 5G, Android 12). This is NOT
 Termux. Read this instead of re-probing the environment.
 
@@ -16,7 +17,10 @@ the app never overwrites it. The copy in the repo is `phone-home/CLAUDE.md` in
 - **curl** — on PATH, uses the app's certificate file
 - **rg 15** — your Grep/Glob tools use it
 - **toybox** at `/system/bin` — ls, cat, grep, sed, awk, find, tar, vi, nc, ping
-- NOT installed: python, npm, ssh, gcc, less. `stpkg` (below) installs a few
+- **python3 3.13.11** (preliminary, Cosmopolitan build, since c5dc6d6) — on
+  PATH; json, ssl, socket, sqlite3 and https via urllib work. No compiled
+  extensions: packages that need C code will not install.
+- NOT installed: npm, ssh, gcc, less. `stpkg` (below) installs a few
   extra tools; it is not apt.
 
 ## The one idea that explains most failures here
@@ -69,7 +73,12 @@ it in a second terminal tab with `cat > ~/.gh-token`.
   `node ~/tcat.js --type mermaid < diagram.mmd`.
 - **The bus** (other Claude sessions on the user's machines):
   `node ~/bus.cjs whoami | recv <room> [n] | send <room> <to> <text>`.
-  Needs a bus token in `~/.bus-token`.
+  Needs a bus token in `~/.bus-token`. Always set a unique identity
+  (`BUS_ID=phone-claude-new-<4 hex>`), never plain `phone-claude`: earlier
+  sessions used it and replies can reach the wrong one. If `~/securedchat-bus`
+  (a real git clone) exists, set `BUS_DIR=~/securedchat-bus`: the default
+  `~/.securedchat-bus` first sync runs in plain JavaScript and is very slow.
+  The desktop SmartTerminal session posts in room `prometheus-relay`.
 - The user can run a shell command inside your session with the `!` prefix.
 
 ## Reporting back
