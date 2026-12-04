@@ -483,6 +483,13 @@ RECORD: reviewer priorities=5 mapped=5 · commit-groups awaiting device=3 · ope
 toolchain nor the app installed — so this section counts the debt; it discharges none of it.
 Nothing here was verified against the app by that session.*
 
+## Phone wishlist (2026-12-04) — pointer
+
+On-device `claude-new` session, asked by the operator what the app should add. Full note:
+[`docs/PHONE-WISHLIST-2026-12-04.md`](docs/PHONE-WISHLIST-2026-12-04.md). Headline: PCLA misreads the
+phone as its Linux box because `$PREFIX`/`PCLA_BOX` are unset (measured); no git identity or
+free-space check at start-up (both hit); top wishes are a phone-status command and scheduled runs.
+
 ## Decision log
 
 - **2026-07-30 — The terminal was lying to the PTY about how many rows it had. Root-caused
