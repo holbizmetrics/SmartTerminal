@@ -129,5 +129,12 @@ terminal cannot extend past roughly one screen page, so a longer answer or log c
 in one go. **Ask:** selection that scrolls when the handle reaches the edge, or a "copy last
 response / copy scrollback" action.
 
+**P8 — Scrolling in the normal terminal view is not smooth (HIT, 2026-12-05, operator).** The
+operator's WORKAROUND shows the app can already do it: long-press in the terminal -> the black window
+with the copy/paste options opens -> choose "Select text" -> in that view the scrollback scrolls
+smoothly ("like a charm"). **Ask:** give the normal view the same scrolling as the select-text view
+(same widget/scroller, or open the smooth view on a scroll gesture). Related to P7: whether selection
+in that view can also go past one screen is not yet reported.
+
 **If only two (app in general):** 1 and 2 — the agent can see the phone's state, and PCLA's long
 checks get a place to run. **Cheapest PCLA win:** P1 + P2 are two environment variables at launch.
