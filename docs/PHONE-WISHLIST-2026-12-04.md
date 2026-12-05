@@ -136,5 +136,9 @@ smoothly ("like a charm"). **Ask:** give the normal view the same scrolling as t
 (same widget/scroller, or open the smooth view on a scroll gesture). Related to P7: whether selection
 in that view can also go past one screen is not yet reported.
 
+**P9 — An Enter/Return key in the extra-keys row (WISH, 2026-12-05, operator).** The row with the
+cursor keys etc. has no Return key; "sometimes a return key or so additionally ... could also help".
+**Ask:** add Enter (and consider other keys the soft keyboard makes awkward) to that row.
+
 **If only two (app in general):** 1 and 2 — the agent can see the phone's state, and PCLA's long
 checks get a place to run. **Cheapest PCLA win:** P1 + P2 are two environment variables at launch.
