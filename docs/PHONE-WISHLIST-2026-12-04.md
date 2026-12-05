@@ -115,5 +115,19 @@ charging + Wi-Fi window, with the result left in a file PCLA's next boot reads.
 `prometheus-relay` that posts an Android notification when a message names this phone, so the phone
 answers relays without the operator opening a session to check.
 
+**P6 — Pictures cannot reach the session (HIT, 2026-12-05, operator).** The terminal RENDERS images
+(`tcat.js`), but the operator could not hand one IN: pasting a picture into the chat delivered nothing
+(only text arrives), and the agent cannot fetch it either -- `ls /sdcard/Download`,
+`/sdcard/Pictures/Screenshots`, `/sdcard/DCIM/Screenshots`, `/storage/emulated/0/Download` all answer
+"Permission denied" (measured 14:18Z). Only `~` and `$TMPDIR` are reachable. **Ask:** an Android
+share target ("Share -> SmartTerminal") that saves the file under e.g. `~/inbox/` and prints the path
+into the active tab; or image paste that does the same. (Storage permission would also work, but is
+broader than needed.)
+
+**P7 — Text selection stops at one screen (HIT, 2026-12-05, operator).** Selecting text in the
+terminal cannot extend past roughly one screen page, so a longer answer or log cannot be copied out
+in one go. **Ask:** selection that scrolls when the handle reaches the edge, or a "copy last
+response / copy scrollback" action.
+
 **If only two (app in general):** 1 and 2 — the agent can see the phone's state, and PCLA's long
 checks get a place to run. **Cheapest PCLA win:** P1 + P2 are two environment variables at launch.
