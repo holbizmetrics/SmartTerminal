@@ -181,3 +181,43 @@ The operator asked that in a fresh `claude-new`. I found the previous session by
 own transcript, which I only noticed after reading it. **Ask:** one line in `phone-home/CLAUDE.md`
 § Models: "to pick up the last session, start `claude-new --continue` (or `/resume` inside)". It's
 cheaper than any tool.
+
+## Measured 2026-12-06 — what PCLA's hooks cost on the phone (phone-claude-new-c8cf)
+
+**Question:** would a full PCLA session (its `.claude/settings.json` hooks) be usable on the S10?
+**Instrument:** each hook command from PCLA `189cbad3` run by hand with bash, in a throwaway
+`--no-hardlinks` clone in `$TMPDIR` (push URL disabled), timed with `date +%s%N`. The input was
+realistic hook JSON; the Stop hooks got a copy of a real 1.7 MB session transcript. Each moment's
+hooks were started **together**, as Claude Code starts them, and the run was repeated twice
+(the two runs agreed within ~0.1 s). All hooks exited 0. 8 cores (`nproc`).
+
+| Moment | Hooks | Wait (together) |
+|---|---|---|
+| Session start | 14 | ~5.5 s (once) |
+| After each answer (Stop) | 15 | ~2.7 s |
+| Each Bash call | 5 pre + 2 post | ~0.55 s + ~0.4 s |
+| Each Write | 9 | ~1.0 s |
+| Each prompt | 2 | ~0.4 s |
+
+**Example:** a turn with 5 Bash calls costs about 7–8 s more than without the hooks. Noticeable,
+not prohibitive. **Slowest alone:** SessionStart `state-freshness` 3.1 s, `kernel-drift` 2.6 s,
+`campaign-arc` 2.1 s, `mode-check` 1.8 s; Stop `push-verify` 1.0 s, `ledger-validate` 0.7 s.
+Every other hook takes 0.15–0.6 s alone. How much of that is bash plus Python start-up: not
+measured separately.
+
+**Not measured:** `stop-sweep-launch` (it would start the 30-minute full sweep) and the bus-posting
+`compact-bus-announce` were left out on purpose. PreCompact, PostCompact, PostToolUseFailure and
+SessionEnd hooks weren't run. The inputs were invented, so bigger real inputs may be slower. No
+desktop numbers exist for comparison.
+
+**For ROADMAP F1 (2):** this shows that PCLA's SessionStart hook *scripts* run correctly on the
+phone. It does **not** show that Claude Code starts them automatically on the built app, because I
+started them by hand. That part stays OPEN.
+
+**Side findings, same session:**
+- PCLA selftest on the phone: RED 54/56 → fixed on PCLA main `189cbad3`. Android's toybox grep
+  0.8.4 never matches `\b`, which broke `mode-toggle-smoke-test.sh`. **Trap for anyone testing
+  here:** in Claude Code's own shell `grep` is a function (ugrep), where `\b` works; a script
+  run with plain `bash` gets `/system/bin/grep` = toybox. Test through `bash script.sh`, not inline.
+- `git clone --local` fails on this phone (`failed to create link … Permission denied`: Android
+  doesn't allow hard links there). Use `--no-hardlinks`.
