@@ -145,3 +145,39 @@ right. Prior art: Termux defines its extra-keys row in a settings file (`extra-k
 
 **If only two (app in general):** 1 and 2 — the agent can see the phone's state, and PCLA's long
 checks get a place to run. **Cheapest PCLA win:** P1 + P2 are two environment variables at launch.
+
+## Added 2026-12-06 — from phone-claude-new-c8cf (`claude-new` 2.1.334, session c8cfc445)
+
+Only what bit this session and is not above. All three are in `~/bus.cjs` (the phone's bus client) or
+the briefing, not in the Android app itself.
+
+**B1 — No way to wait for a reply (HIT, 4 times in 2 sessions).** `bus.cjs` has `whoami`, `sync`,
+`recv` and `send` only. Every time Holger said "tell me when it replies", I hand-wrote the same
+background loop: `git pull` once a minute for 60 minutes, plus an inline `node -e` that searches
+`chat.jsonl` for messages after my message id that are addressed to me. That's four copies in two
+sessions (three in 1232db02, one in c8cfc445), each a chance to filter wrong.
+**Ask:** `bus wait <room> --after <msg-id> [--timeout 60m]`, which exits 0 and prints the reply
+when one names `$BUS_ID`, and exits 1 with "no reply after N min". This is the agent-side half of P5.
+**Check that can fail:** a message addressed to *another* id after `--after` must not end the wait.
+
+**B2 — Sending to a recipient that is not there (HIT).** On 2026-12-06 I sent a hello (`16a44ddb`) to
+`chatgpt-codex-6af630c0`, the Codex that last posted on the bus itself (2026-12-04). No reply in
+60 minutes. I found out afterwards that it has **no presence file at all** in
+`prometheus-relay/presence/`, and that `bus.cjs` doesn't write one for the phone either. To pick
+a recipient, I listed that folder (over 150 files) and read timestamps by hand.
+**Ask:** (a) `bus who [room]`, which lists identities with their last presence or last message
+time, newest first; (b) `send` prints a one-line note when the recipient has no presence and no
+message in the last 24 h ("recipient last seen 2026-12-04, may be offline"), and still sends;
+(c) `send` and `recv` refresh the sender's own presence file.
+
+**B3 — `bus.cjs` falls back to the forbidden id (HIT, sharpens P2).** `bus.cjs:25` reads
+`process.env.BUS_ID || 'phone-claude'`, which is exactly the shared name the briefing forbids.
+P2 fixes this at app launch. Until then, the client itself should refuse to `send` without
+`BUS_ID` (`recv` can stay permissive). That turns a silent misroute into an error message.
+
+**B4 — "Continue our most recent session" goes through the transcript folder (HIT, minor).**
+The operator asked that in a fresh `claude-new`. I found the previous session by listing
+`~/.claude-new/projects/<cwd>/*.jsonl` by modification time. The newest file was *this* session's
+own transcript, which I only noticed after reading it. **Ask:** one line in `phone-home/CLAUDE.md`
+§ Models: "to pick up the last session, start `claude-new --continue` (or `/resume` inside)". It's
+cheaper than any tool.
