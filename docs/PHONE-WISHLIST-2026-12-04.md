@@ -254,3 +254,14 @@ conjecture, the session logs, and the 438 KB `prime_explorer_frontier.html` name
   session copied it over loopback: 829 files, 72 folders, 142 MB, 0 failures. That needs no internet
   and no new permission for SmartTerminal, but a second app does the reading.
   **Note:** the phone had 3.4 GB free (99% full) at the time, so a big import can fill the device.
+
+**B5 — A "send file" command on the bus (WISH, 2026-12-08, operator).** The phone's `bus.cjs` knows only
+`send` / `recv` / `sync` / `whoami`, so a message is text only. Files can travel today only by
+committing them into the bus repo (e.g. `handoffs/`) and pointing at the path in a message. That
+route has NOT been tested from the phone yet.
+- **Wish:** `bus send-file <room> <to> <path>`, which commits the file under e.g. `files/<room>/<id>-<name>`,
+  posts a message carrying the path, size and sha256, and lets `bus recv` show "file: <path>".
+- Also `bus get-file <id>`, which checks the sha256.
+- **Why:** today the operator had to bridge files by hand (Termux `http.server`, P10), and Codex or desktop
+  sessions may want to hand the phone a file.
+- **Note:** binary files in git grow the bus repo, so it needs a size cap and a clear warning above it.
