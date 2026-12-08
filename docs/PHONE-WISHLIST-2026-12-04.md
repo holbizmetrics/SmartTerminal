@@ -244,3 +244,8 @@ conjecture, the session logs, and the 438 KB `prime_explorer_frontier.html` name
   4. last resort, `MANAGE_EXTERNAL_STORAGE`, which gives broad access and makes Play review harder.
 - **Related:** P6 (pictures cannot reach the session) is the same gap for images. One import path
   could solve both.
+- **Measured the same evening:** the app CAN read its own external folder
+  `/storage/emulated/0/Android/data/com.holger.smartterminal/files` (it exists and is empty), but the
+  operator **cannot see `Android/data` in his file manager** (Android 12, S10 5G). So that folder is not
+  a working inbox either. **The SAF import (option 1) is the real fix.** Workaround used meanwhile: zip
+  → private GitHub repo → fetched via the API.
