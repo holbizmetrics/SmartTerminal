@@ -249,3 +249,8 @@ conjecture, the session logs, and the 438 KB `prime_explorer_frontier.html` name
   operator **cannot see `Android/data` in his file manager** (Android 12, S10 5G). So that folder is not
   a working inbox either. **The SAF import (option 1) is the real fix.** Workaround used meanwhile: zip
   → private GitHub repo → fetched via the API.
+- **Workaround that WORKED (operator's idea, 2026-12-08 ~20:45Z):** Termux, which has storage
+  permission, served the folder with `python -m http.server 8765 --bind 127.0.0.1`. The SmartTerminal
+  session copied it over loopback: 829 files, 72 folders, 142 MB, 0 failures. That needs no internet
+  and no new permission for SmartTerminal, but a second app does the reading.
+  **Note:** the phone had 3.4 GB free (99% full) at the time, so a big import can fill the device.
