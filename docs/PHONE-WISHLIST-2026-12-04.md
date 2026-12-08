@@ -221,3 +221,26 @@ started them by hand. That part stays OPEN.
   run with plain `bash` gets `/system/bin/grep` = toybox. Test through `bash script.sh`, not inline.
 - `git clone --local` fails on this phone (`failed to create link … Permission denied`: Android
   doesn't allow hard links there). Use `--no-hardlinks`.
+
+## Added 2026-12-08 — from phone-claude-new-c8cf (operator's request)
+
+**P10 — Shared storage (Downloads) is unreachable (HIT, measured 2026-12-08).** The operator asked
+whether the session can read the phone's Downloads folder, because "there's way more on the phone
+like this". He meant his February research documents: the Prime Laser protocol, the Brennpunkt
+conjecture, the session logs, and the 438 KB `prime_explorer_frontier.html` named in one of them.
+- **What I tried:** `ls` on `/sdcard/Download`, `/storage/emulated/0/Download`,
+  `/storage/emulated/0` and `/sdcard`.
+- **What I saw:** all four return `Permission denied`. The control, `ls ~` (files/home), works in
+  the same shell. Even `ls /` is denied.
+- **What works today:** the operator pasted four documents into the chat. That is fine for text,
+  clumsy for many files, and impossible for the 438 KB HTML.
+- **Wish:** a way to bring shared files into `$HOME`. Ranked by how little permission each needs:
+  1. an "Import files…" action via the Storage Access Framework (`ACTION_OPEN_DOCUMENT`, multi-select)
+     that copies the chosen files into e.g. `~/imports/`. No broad permission is needed, and the user
+     picks every file;
+  2. "Share to SmartTerminal" from the Files app or another app (an `ACTION_SEND` /
+     `ACTION_SEND_MULTIPLE` intent filter), which lands in `~/imports/`;
+  3. a granted folder (`ACTION_OPEN_DOCUMENT_TREE` on Downloads), mirrored or readable on request;
+  4. last resort, `MANAGE_EXTERNAL_STORAGE`, which gives broad access and makes Play review harder.
+- **Related:** P6 (pictures cannot reach the session) is the same gap for images. One import path
+  could solve both.
