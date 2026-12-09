@@ -265,3 +265,18 @@ route has NOT been tested from the phone yet.
 - **Why:** today the operator had to bridge files by hand (Termux `http.server`, P10), and Codex or desktop
   sessions may want to hand the phone a file.
 - **Note:** binary files in git grow the bus repo, so it needs a size cap and a clear warning above it.
+
+**P11: Getting text OUT of the terminal to the operator (HIT, 2026-12-09, operator).**
+The task: a ~5.5 KB text the operator had to paste into another AI app (a blind reader). Every route failed:
+- **(a) Copying from the terminal view:** the operator could not select and copy a long output on the phone.
+- **(b) Opening a link:** tapping a URL in the terminal shows "could be potentially dangerous" with NO button and no action. Neither a localhost URL (served by `python -m http.server` from the app's home) nor a github.com URL could be opened.
+- **(c) Android intent from the agent's shell:** `/system/bin/am start -a android.intent.action.VIEW -d <url>` fails with `SecurityException: Permission Denial: package=com.android.shell does not belong to uid=11128`. The shell cannot launch intents as the app.
+- **(d) Clipboard escape (OSC 52):** the agent's commands have no /dev/tty ("No such device or address"), so it cannot emit the sequence to the visible terminal.
+
+**Wish, any ONE of these solves it:**
+- a long-press "Copy all / copy last output" in the terminal view;
+- OSC 52 clipboard support, plus a way for the agent to reach it (a pipe or file the app watches, e.g. `st-clip < file`);
+- an `st-open <url>` command the APP executes (it has the right uid for the VIEW intent), with an "Open link?" confirmation instead of a dead-end warning;
+- an `st-share <file>`, an Android share sheet for a file in the app's home ("send to Gemini / Gmail / Files").
+
+**Why it matters:** cross-family checks (blind graders in another AI app) and handing results to the operator both depend on getting text out of the phone session.
