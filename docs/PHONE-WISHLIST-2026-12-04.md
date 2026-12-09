@@ -280,3 +280,5 @@ The task: a ~5.5 KB text the operator had to paste into another AI app (a blind 
 - an `st-share <file>`, an Android share sheet for a file in the app's home ("send to Gemini / Gmail / Files").
 
 **Why it matters:** cross-family checks (blind graders in another AI app) and handing results to the operator both depend on getting text out of the phone session.
+
+**P11 workaround found by the operator (2026-12-09):** SELECTING the URL text in the terminal offers "Open", which opens it in the browser. A plain tap gives the dead-end warning. So the fix for (b) may just be making a plain tap behave like select-then-Open.
