@@ -282,3 +282,11 @@ The task: a ~5.5 KB text the operator had to paste into another AI app (a blind 
 **Why it matters:** cross-family checks (blind graders in another AI app) and handing results to the operator both depend on getting text out of the phone session.
 
 **P11 workaround found by the operator (2026-12-09):** SELECTING the URL text in the terminal offers "Open", which opens it in the browser. A plain tap gives the dead-end warning. So the fix for (b) may just be making a plain tap behave like select-then-Open.
+
+**P12: Text selection shows parts DOUBLED (HIT, 2026-12-10, operator).**
+- **What happens:** when the operator enters text selection in the terminal view, some parts of the text appear twice.
+- **Seen during** a long `claude-new` session (Claude Code's TUI, which redraws its screen often).
+- **Not yet known:** which parts double (whole lines, wrapped lines, the input box or status area, earlier output), whether the copied text is doubled too or only the display, and whether it also happens in a plain shell.
+- **Suspects (unverified):** the selection layer reads a buffer that still holds pre-redraw lines (TUI repaint / cursor-up rewrites appended rather than replaced), or soft-wrapped lines counted once per wrap.
+- **Wish:** selection shows and copies exactly what is on screen, once.
+- **Test case:** in Claude Code, let a reply stream, enter select mode, and compare the selection view with the screen.
