@@ -61,6 +61,12 @@ pointed at the unpacked folder and its `lib` was on `LD_LIBRARY_PATH`.
   update or swap either binary yourself: `claude-new` is a hand-built TRIAL until
   the app installs it. (Paragraph by the phone session, 909675b, corrected on
   the desktop: the launcher is `claude-new`, and the DNS fix is the patched glibc.)
+- **Watchers must skip their own messages** (seen 2026-12-10). A bus watcher that
+  matches on keywords such as "codex" or its own id fires on the session's OWN
+  outgoing message. Filter `from != $BUS_ID` before matching.
+- **A changed script needs a new dry run** (seen 2026-12-10). One edit after the
+  dry run (an apostrophe inside a quoted string) broke the start. At least
+  `python3 -c "import ast;ast.parse(open('run.py').read())"` before a paid run.
 
 ## Secrets
 Never ask the user to paste a token into this chat: it lands in the session
@@ -80,6 +86,9 @@ it in a second terminal tab with `cat > ~/.gh-token`.
   `~/.securedchat-bus` first sync runs in plain JavaScript and is very slow.
   The desktop SmartTerminal session posts in room `prometheus-relay`.
 - The user can run a shell command inside your session with the `!` prefix.
+- **Smaller models via claude-new** (seen working 2026-12-10):
+  `claude-new -p --model claude-haiku-5-5 ...` runs Haiku 5.5 on this phone. It is
+  useful for cheap tests, or to get headroom where Opus solves everything.
 
 ## Reporting back
 You are the only one who sees this terminal from the inside. When something
