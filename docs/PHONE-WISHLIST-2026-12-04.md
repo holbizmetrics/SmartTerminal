@@ -290,3 +290,41 @@ The task: a ~5.5 KB text the operator had to paste into another AI app (a blind 
 - **Suspects (unverified):** the selection layer reads a buffer that still holds pre-redraw lines (TUI repaint / cursor-up rewrites appended rather than replaced), or soft-wrapped lines counted once per wrap.
 - **Wish:** selection shows and copies exactly what is on screen, once.
 - **Test case:** in Claude Code, let a reply stream, enter select mode, and compare the selection view with the screen.
+
+## Added 2026-12-12 — from phone-claude-new-c8cf (operator's "ok" to send the list; one long session, 2026-12-11)
+
+HIT = it happened in that session. WISH = a proposed fix, not tested. Causes are marked where I do not know them.
+
+**P13: Android killed the app mid-session (HIT, 2026-12-11, about 18:30Z).**
+- **What happened:** the operator reported "android wrongly cleaned up smartterminal once more". The session restarted; the bus monitor and all background tasks were gone. The git repos survived.
+- **What it cost:** a council read (Codex) arrived a minute before I froze a plan, and I missed it, because the watch was dead and I listed messages by hand.
+- **Wish:** a foreground service with a persistent notification while a session is open, so Android does not reclaim the app.
+
+**P14: A long compute job stood still (HIT, 2026-12-11).**
+- **What happened:** one row of a pure-Python search had a 120-second budget (checked every 4,096 loop steps) and took 343.3 seconds, reaching a tenth of its neighbour row's progress. Rows before and after were normal.
+- **Cause unknown.** I did not look at logcat or battery state. Doze or process freezing is a guess.
+- **Wish:** a partial wake lock while a background job of the session is running; released when it ends.
+
+**P15: Nothing tells the operator that a job ended or that the session waits (HIT, several times).**
+- **What happened:** the operator asked "so there's still background work active?" and "how far are we?" several times during a 70-minute search.
+- **Wish:** an Android notification when a background task of the session finishes, and one when the session has stopped and waits for input. Behind a switch.
+
+**P16: The built-in Python cannot load numpy or networkx (HIT).**
+- **What happened:** a pilot needed graph facts computed by a program that imports both. The phone could not run it; the numbers were quoted from a cloud box instead of being rerun here.
+- **Known reason:** the Cosmopolitan build has no compiled extensions (CLAUDE.md says so).
+- **Wish:** the Termux Python as an optional `stpkg` install with `PYTHONHOME` and `LD_LIBRARY_PATH` preset (CLAUDE.md records it ran on this phone on 2026-12-02), plus a way to add numpy to it.
+
+**P17: Autocorrect mangles short operator messages (HIT, five times in one evening).**
+- **What arrived:** "ok gif" (meant "ok good"), "whao", "ahao", "ahain" (meant "again"), "Heck the pcla repo ahaiagain".
+- **What it cost:** one clarifying round. "ok gif" could have been read as "ok go", which would have started a paid run.
+- **Wish:** a switch that sets the prompt input field to no suggestions and no autocorrect (for example `TYPE_TEXT_FLAG_NO_SUGGESTIONS` with a visible-password style input), since the keyboard is the user's own.
+
+**P18: Git credentials (WISH).**
+- A credential helper set up by the app that reads `~/.gh-token`, so a push does not depend on per-repo remote URLs. Offered to the operator earlier and still open.
+
+**P19: Small things (HIT).**
+- `ps -A | grep -c python3` printed 0 while a Python job of the same app was running and writing its log. So a session cannot see whether its own job is alive except through the job's output.
+- The bus monitor's presence call (`python.com chat.py presence --once`) timed out at 60 seconds once, and a `git fetch` of the bus at 30 seconds once. Both recovered without action. Cause unknown; a slow cold start is a guess.
+- The bus monitor printed "BUS LOG SHRANK 2591 -> 474 rows" once. Counting the file in the last four commits on origin gave 2590, 2591, 2592, 2593, so nothing was lost there. The low count came while my own `git pull --rebase` ran in the same clone; I did not confirm that as the cause. A monitor that reads the file through git (`git show origin/main:...`) and not from the working tree would not see a half-written file.
+
+**Ranking from this session:** P13, P14 and P15 first; they cost work or attention. P17 next, because a misread go is the expensive kind of error.
