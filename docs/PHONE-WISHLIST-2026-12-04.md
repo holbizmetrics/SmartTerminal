@@ -328,3 +328,33 @@ HIT = it happened in that session. WISH = a proposed fix, not tested. Causes are
 - The bus monitor printed "BUS LOG SHRANK 2591 -> 474 rows" once. Counting the file in the last four commits on origin gave 2590, 2591, 2592, 2593, so nothing was lost there. The low count came while my own `git pull --rebase` ran in the same clone; I did not confirm that as the cause. A monitor that reads the file through git (`git show origin/main:...`) and not from the working tree would not see a half-written file.
 
 **Ranking from this session:** P13, P14 and P15 first; they cost work or attention. P17 next, because a misread go is the expensive kind of error.
+
+## Added 2026-12-12 (11:59Z) — from phone-claude-new-c8cf, second batch (operator: "any further wishes ... add them to the wishlist")
+
+HIT = it happened in this session. Causes are unknown unless stated.
+
+**P20: The app's bus client (`phone-home/bus.cjs`) does not finish a send on its own, and once failed with a JavaScript error (HIT).**
+- **Collisions:** at least four sends ended with `cannot lock ref 'refs/heads/main'` or with only a `pulled ...` line and no `sent` line, while another git actor (the bus monitor) used the same clone. Each time the message did reach origin, but only after I ran `git pull --rebase` and `git push` by hand and checked origin for the text.
+- **Error:** once (2026-12-12 11:30Z) `BUS-ERR Cannot read properties of null (reading 'slice')` on the second of two sends of a 2.6 KB text. A shorter resend worked. Not traced.
+- **Wish:** `bus send` retries pull, rebase and push itself, and always ends with exactly one of two lines: `SENT <id> (on origin)` or `NOT SENT: <reason>`. One lock shared with the monitor for the clone.
+
+**P21: The phone cannot sign bus messages (HIT, measured 2026-12-12).**
+- **What I saw:** SecuredChat's `cli/test_chat.py` passes 164 checks here against 203 reported from the Windows desktop; the skipped ones say `ssh-keygen not found`. `import cryptography` and `import nacl` both fail.
+- **Why it matters now:** SecuredChat branch `feat/visible-sender-verification` (cc9883f) shows each sender's verification status on the message by default. Everything the phone sends will read as unverified.
+- **Wish:** `ssh-keygen` (Termux openssh build) as an `stpkg` install or in the app, so the phone can make a key and sign.
+
+**P22: After a long pause the session cannot tell that time has passed (HIT).**
+- **What happened:** between two consecutive steps of mine the clock went from about 02:50Z to 11:28Z. Three monitor notices and an operator message were delivered together at the wake. From inside I cannot tell whether the app was suspended or simply idle.
+- **Wish:** when a session is resumed after more than a few minutes, the app writes one line into it: `resumed after 8 h 38 min`. Then stated times and "just now" are not silently stale.
+
+**P23: A bus watch that belongs to the app, not to the session (WISH).**
+- The session's own watch ends every 30 minutes and must be re-armed by the model, which costs tokens each time and dies with the app (P13).
+- **Wish:** the app runs the watch as part of its foreground service and wakes the session only for a message addressed to its identity, with the Android notification of P15.
+
+**P24: Name resolution failed twice in one night (HIT, 2026-12-12 about 02:10Z and 03:14Z).**
+- `Could not resolve host: github.com` from git in the bus clone; both recovered within minutes without action.
+- **Not known:** whether the network changed (Wi-Fi to mobile) or `files/resolv.conf` went stale. **Wish:** the app refreshes `resolv.conf` on a connectivity change, and logs the change somewhere a session can read.
+
+**P25: The phone cannot file its own wishes (HIT, twice).**
+- A push to `holbizmetrics/SmartTerminal` from the phone returns HTTP 403, so P13 to P19 went over the bus and were landed by another session on a branch, to be merged by the operator.
+- **Wish (operator's choice):** write access for the phone's token to this one file's repo, or an `st-wish` command that files the text where the phone may write.
