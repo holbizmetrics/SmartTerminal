@@ -572,7 +572,14 @@ public static class NodeRuntimeService
         // claude = node cli.js on the bionic runtime.
         // No `claude` alias any more (2026-12-06): an alias wins over PATH in an interactive mksh,
         // so the launcher below -- which also sets the per-session BUS_ID -- never ran in a tab.
-        string rcBody = "cd \"$HOME\"\n";
+        // Command history (operator 2026-12-14: arrow up/down through earlier commands, like
+        // PowerShell). Without HISTFILE, mksh keeps history only inside one tab and loses it when
+        // the tab closes or Android kills the app. With it, mksh appends each command to the file
+        // as it is entered, and every tab shares it. `set -o emacs` = the arrow-key editing mode.
+        string rcBody = "cd \"$HOME\"\n" +
+                        "HISTFILE=\"$HOME/.mksh_history\"\n" +
+                        "HISTSIZE=5000\n" +
+                        "set -o emacs\n";
         if (!File.Exists(rc) || File.ReadAllText(rc) != rcBody)
             File.WriteAllText(rc, rcBody);
         Android.Systems.Os.Setenv("ENV", rc, true);

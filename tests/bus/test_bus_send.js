@@ -158,6 +158,56 @@ server.listen(0, '127.0.0.1', async () => {
   r = await runBus(NEW, 'phone-claude-new-9f9f', h2, ['unread', 'relay']);
   check('unread: --keep did not mark it read', /UNREAD: 1 /.test(r.out), r.out);
 
+  // 6. control characters in a message never reach the terminal (drops 2026-12-14: a body with
+  // ESC ]1339;wake-on BEL would make the app take a wake lock). Control: the OLD client prints ESC.
+  execFileSync(gitExe, ['pull', '-q', '--rebase'], { cwd: other });
+  fs.appendFileSync(path.join(other, 'relay', 'chat.jsonl'), JSON.stringify({ ts: Date.now() / 1000, id: 'evil-0003-dddd', from: 'x\u001b[31m', to: 'phone-claude-new-9f9f', kind: 'msg', body: 'hi \u001b]1339;wake-on\u0007 there' }) + '\n');
+  execFileSync(gitExe, ['commit', '-qam', 'e'], { cwd: other }); execFileSync(gitExe, ['push', '-q', 'origin', 'main'], { cwd: other });
+  r = await runBus(NEW, 'phone-claude-new-9f9f', h2, ['unread', 'relay', '--keep']);
+  check('control chars: unread prints the message without ESC or BEL', /evil-000/.test(r.out) && !/[\u001b\u0007]/.test(r.out), JSON.stringify(r.out));
+  r = await runBus(NEW, 'phone-claude-new-9f9f', h2, ['recv', 'relay', '3']);
+  check('control chars: recv prints it without ESC or BEL', /evil-000/.test(r.out) && !/[\u001b\u0007]/.test(r.out), JSON.stringify(r.out));
+  const h3 = path.join(W, 'h3'); fs.mkdirSync(h3);
+  r = await runBus(OLD, 'phone-claude-new-9f9f', h3, ['unread', 'relay', '--keep']);
+  check('control: the OLD client does print the ESC (so this check can fail)', /\u001b\]1339;wake-on/.test(r.out), JSON.stringify(r.out));
+
+  // 7. unread waits for the lock (it used to run beside a send). Hold the lock 3 s by hand.
+  const lockOf = (h) => path.join(h, 'clone', '.git', 'bus-cjs.lock');
+  const lockedRun = async (busFile, h) => {
+    fs.mkdirSync(lockOf(h)); setTimeout(() => fs.rmdirSync(lockOf(h)), 3000);
+    const t0 = Date.now(); await runBus(busFile, 'phone-claude-new-9f9f', h, ['unread', 'relay', '--keep']); return Date.now() - t0;
+  };
+  let ms = await lockedRun(NEW, h2);
+  check('lock: unread waited for a held lock', ms >= 2900, 'took ' + ms + ' ms');
+  ms = await lockedRun(OLD, h3);
+  check('control: the OLD unread did not wait (so this check can fail)', ms < 2900, 'took ' + ms + ' ms');
+
+  // 8. a slow send keeps its lock fresh, so a second command never takes it as stale (it used to
+  // after 120 s). Hold the send 20 s and read the lock's age at 17 s. Control: the same client with
+  // the refresh line cut out must show the lock aging.
+  const MUT = path.join(W, 'mutbus.cjs');
+  fs.writeFileSync(MUT, fs.readFileSync(NEW, 'utf8').replace(/fs\.utimesSync\(lock[^;]*;/, '/* cut */;'));
+  for (const f of ['isogit.umd.js', 'bus-http.cjs']) fs.copyFileSync(path.join(REPO, 'phone-home', f), path.join(W, f));
+  const lockAge = async (busFile, h) => {
+    const run = runBus(busFile, 'phone-claude-new-c8cf', h, ['send', 'relay', 'desktop-x', 'slow'], { BUS_TEST_HOLD_MS: '20000' });
+    await new Promise((res) => setTimeout(res, 17000));
+    let age = -1; try { age = Date.now() - fs.statSync(lockOf(h)).mtimeMs; } catch { /* no lock */ }
+    const out = await run; return { age, out };
+  };
+  let la = await lockAge(NEW, h1);
+  check('lock: a slow send keeps its lock fresh (age under 16 s at 17 s)', la.age >= 0 && la.age < 16000 && /^SENT /m.test(la.out.out), 'age ' + la.age + ' ms\n' + la.out.out);
+  la = await lockAge(MUT, h1);
+  check('control: without the refresh the lock ages (so this check can fail)', la.age >= 16000, 'age ' + la.age + ' ms');
+
+  // 9. a refused sync exits 1 (it said 0, so a script read the refusal as success). Control: OLD exits 0.
+  const h4 = path.join(W, 'h4'); fs.mkdirSync(h4);
+  await runBus(NEW, 'phone-claude-new-c8cf', h4, ['recv', 'relay', '1']);
+  fs.appendFileSync(path.join(h4, 'clone', 'relay', 'chat.jsonl'), JSON.stringify({ ts: Date.now() / 1000, id: 'unsent-0004-eeee', from: 'phone-claude-new-c8cf', to: 'desktop-x', kind: 'msg', body: 'not pushed' }) + '\n');
+  r = await runBus(NEW, 'phone-claude-new-c8cf', h4, ['sync']);
+  check('sync: refusing (unsent message) exits 1', r.code === 1 && /NOT resetting/.test(r.out), 'exit ' + r.code + '\n' + r.out);
+  r = await runBus(OLD, 'phone-claude-new-c8cf', h4, ['sync']);
+  check('control: the OLD sync refused with exit 0 (so this check can fail)', r.code === 0 && /NOT resetting/.test(r.out), 'exit ' + r.code + '\n' + r.out);
+
   console.log(`RECORD: bus-send-test passed=${pass} failed=${fail}`);
   server.close();
   try { fs.rmSync(W, { recursive: true, force: true }); } catch { /* temp */ }

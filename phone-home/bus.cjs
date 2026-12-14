@@ -53,8 +53,10 @@ function onAuth() {
 const authArgs = () => ({ http, onAuth, url: URL_ });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// One bus.cjs at a time per clone (send, sync, unread). A git CLI watcher in the same
-// clone does not see this lock; its ref locks are handled by retrying.
+// One bus.cjs at a time per clone (send, sync, recv, unread: all four go through here). A git
+// CLI watcher in the same clone does not see this lock. The holder touches the lock every 15 s,
+// so only a lock whose holder died (no touch for 120 s) counts as stale: a slow send over a
+// phone network no longer loses its lock to a second command (drops 2026-12-14).
 async function withLock(fn) {
   await ensureClone();   // the lock lives in .git: a first send on a new phone has no clone yet
   const lock = path.join(DIR, '.git', 'bus-cjs.lock');
@@ -67,7 +69,9 @@ async function withLock(fn) {
       await sleep(500);
     }
   }
-  try { return await fn(); } finally { try { fs.rmdirSync(lock); } catch { /* gone */ } }
+  const now = () => new Date();
+  const keepFresh = setInterval(() => { try { fs.utimesSync(lock, now(), now()); } catch { /* gone */ } }, 15000);
+  try { return await fn(); } finally { clearInterval(keepFresh); try { fs.rmdirSync(lock); } catch { /* gone */ } }
 }
 
 async function ensureClone() {
@@ -128,7 +132,7 @@ async function sync() {
     const { branch, oid } = await fetchOrigin();
     const pending = await pendingLocalLines(oid);
     const n = Object.values(pending).reduce((s, a) => s + a.length, 0);
-    if (n) { console.log(`sync: ${n} local message(s) not on origin; NOT resetting (run a send to carry them, or look at ${DIR})`); return; }
+    if (n) { console.log(`sync: ${n} local message(s) not on origin; NOT resetting (run a send to carry them, or look at ${DIR})`); process.exitCode = 1; return; }
     await resetTo(branch, oid);
     console.log('synced', DIR, 'to origin', oid.slice(0, 8));
   });
@@ -136,8 +140,8 @@ async function sync() {
 
 function roomFile(room) { return path.join(DIR, room, 'chat.jsonl'); }
 
-async function recv(room = 'pcla', n = 10) {
-  await ensureClone();
+async function recv(room = 'pcla', n = 10) { return withLock(() => recvLocked(room, n)); }
+async function recvLocked(room, n) {
   const { oid } = await fetchOrigin();
   const lines = await remoteLines(oid, room);
   if (!lines.length) { console.log(`(no messages in room '${room}' on origin)`); return; }
@@ -148,8 +152,13 @@ function printLine(l, cap = 200) {
   try {
     const m = JSON.parse(l);
     const when = typeof m.ts === 'number' ? new Date(m.ts * 1000).toISOString().slice(5, 16).replace('T', ' ') : '??-?? ??:??';
-    const body = String(m.body == null ? '' : m.body).replace(/\s+/g, ' ');
-    console.log(`${when}  ${String(m.id || '').slice(0, 8)}  ${m.from} -> ${m.to == null ? '(all)' : m.to}: ${body.length > cap ? body.slice(0, cap) + '…' : body}`);
+    // Every field is text from other machines. Control characters are removed, not just
+    // whitespace: an ESC or BEL in a body would otherwise reach the terminal as an escape
+    // sequence, and OSC 1339 makes the app act (wake lock, file access, installer). Drops 2026-12-14.
+    const clean = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, '\ufffd');
+    const body = clean(m.body);
+    const to = m.to == null ? '(all)' : clean(m.to);
+    console.log(`${when}  ${clean(m.id).slice(0, 8)}  ${clean(m.from)} -> ${to}: ${body.length > cap ? body.slice(0, cap) + '…' : body}`);
   } catch { /* malformed line: skipped */ }
 }
 
@@ -160,6 +169,7 @@ async function sendOnce(room, msgLine, msgId, attempt) {
   if ((await remoteLines(oid, room)).some((l) => idOf(l) === msgId)) return 'already'; // an earlier attempt landed
   const pending = await pendingLocalLines(oid);
   if (process.env.BUS_TEST_AFTER_FETCH && attempt === 1) require('node:child_process').execSync(process.env.BUS_TEST_AFTER_FETCH, { stdio: 'inherit' });
+  if (process.env.BUS_TEST_HOLD_MS && attempt === 1) await sleep(Number(process.env.BUS_TEST_HOLD_MS));   // test only: a slow send, event loop free
   await resetTo(branch, oid);
   const carried = [];
   for (const [r, lines] of Object.entries(pending)) {
@@ -227,8 +237,8 @@ const cursorFile = (room) => path.join(CURSOR_DIR, `${safe(room)}__${safe(ID)}`)
 const BARE = ID.replace(/-[0-9a-f]{4}$|-[0-9a-f]{8}$/, '');
 const forMe = (m) => m.to == null || m.to === '*' || m.to === ID || (BARE !== ID && m.to === BARE);
 
-async function unread(room = 'prometheus-relay', flags = []) {
-  await ensureClone();
+async function unread(room = 'prometheus-relay', flags = []) { return withLock(() => unreadLocked(room, flags)); }
+async function unreadLocked(room, flags) {
   const { oid } = await fetchOrigin();
   const lines = await remoteLines(oid, room);
   const msgs = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((m) => m && m.id);

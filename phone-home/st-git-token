@@ -8,7 +8,9 @@
 # How: the remote URL loses its token; core.askPass points at st-askpass, which git starts
 # DIRECTLY (no shell: this git cannot start one, so a credential.helper would not run);
 # st-askpass answers with the token file named in smartterminal.tokenfile.
-# Safe: after the change it asks GitHub (git ls-remote); if that fails, the old URL is put back.
+# Safe: after the change it asks GitHub (git ls-remote); if that fails, every setting it changed
+# goes back to its earlier value (the URL, and core.askPass / smartterminal.tokenfile as they were,
+# set or not), and a token file it created is removed. An existing token file is never overwritten.
 # Never prints the token.
 REPO="${1:-$HOME/securedchat-bus}"
 BIN=/data/data/com.holger.smartterminal/files/bin
@@ -26,12 +28,15 @@ CLEAN_URL=$(printf '%s' "$OLD_URL" | sed 's|^https://[^@]*@github.com/|https://g
 [ -n "$TOKEN" ] || { echo "st-git-token: could not read the token part of the URL" >&2; exit 2; }
 
 # Which file holds it: an existing token file with the SAME token, else a new ~/.git-token-<repo>.
+# A ~/.git-token-<repo> that exists with ANOTHER token belongs to another repo with the same folder
+# name: it is left alone and a free name (-2, -3, ...) is used (drops 2026-12-14).
 FILE=""; CREATED=""
-for f in "$HOME/.bus-token" "$HOME/.gh-token"; do
+for f in "$HOME/.bus-token" "$HOME/.gh-token" "$HOME/.git-token-$(basename "$REPO")"*; do
   [ -s "$f" ] && [ "$(tr -d '\r\n' < "$f")" = "$TOKEN" ] && { FILE="$f"; break; }
 done
 if [ -z "$FILE" ]; then
-  FILE="$HOME/.git-token-$(basename "$REPO")"
+  FILE="$HOME/.git-token-$(basename "$REPO")"; n=2
+  while [ -e "$FILE" ]; do FILE="$HOME/.git-token-$(basename "$REPO")-$n"; n=$((n + 1)); done
   ( umask 077; printf '%s\n' "$TOKEN" > "$FILE" ); CREATED="$FILE"
   echo "Token saved to $FILE (mode 600)."
 else
@@ -39,22 +44,31 @@ else
 fi
 chmod 600 "$FILE"
 
+# Earlier values, so a failed run puts back exactly what was there (set or unset).
+OLD_ASKPASS=$(git config --get core.askPass); HAD_ASKPASS=$?
+OLD_TOKENFILE=$(git config --get smartterminal.tokenfile); HAD_TOKENFILE=$?
+restore() {
+  git config remote.origin.url "$OLD_URL"
+  if [ "$HAD_ASKPASS" -eq 0 ]; then git config core.askPass "$OLD_ASKPASS"; else git config --unset core.askPass; fi
+  if [ "$HAD_TOKENFILE" -eq 0 ]; then git config smartterminal.tokenfile "$OLD_TOKENFILE"; else git config --unset smartterminal.tokenfile; fi
+  [ -n "$CREATED" ] && rm -f "$CREATED"     # a failed run leaves no extra token file behind
+}
+
 git config remote.origin.url "$CLEAN_URL"
 git config core.askPass "$BIN/st-askpass"
 git config smartterminal.tokenfile "$FILE"
 
 echo "Checking with GitHub (git ls-remote)..."
-if git ls-remote origin >/dev/null 2>&1; then
-  echo "OK: $REPO now reads its token from $FILE; .git/config holds no token."
-  if grep -q "$TOKEN" .git/config; then
-    echo "WARNING: the token still appears in .git/config (another entry). Look at it: git config --list --show-origin" >&2
-    exit 1
-  fi
-else
-  git config remote.origin.url "$OLD_URL"
-  git config --unset core.askPass
-  git config --unset smartterminal.tokenfile
-  [ -n "$CREATED" ] && rm -f "$CREATED"     # a failed run leaves no extra token file behind
-  echo "st-git-token: GitHub refused the new setup, so the OLD settings are back (token in .git/config as before)." >&2
+if ! git ls-remote origin >/dev/null 2>&1; then
+  restore
+  echo "st-git-token: GitHub did not answer the new setup (refused, or no network), so the OLD settings are back (token in .git/config as before)." >&2
   exit 1
 fi
+# Checked BEFORE saying OK: the token may sit in another entry too (drops 2026-12-14: OK used to
+# be printed first). If it does, nothing is undone: the URL change works; the other entry is named.
+if grep -qF "$TOKEN" .git/config; then
+  echo "PARTLY DONE: the remote URL of $REPO no longer holds the token and reads it from $FILE (checked with GitHub)," >&2
+  echo "but the token still appears in another entry of .git/config. Look at it: git config --list --show-origin" >&2
+  exit 1
+fi
+echo "OK: $REPO now reads its token from $FILE; .git/config holds no token (checked)."
