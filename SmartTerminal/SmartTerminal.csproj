@@ -85,6 +85,14 @@
     <MauiAsset Include="..\phone-home\bus-http.cjs" LogicalName="phone-home/bus-http.cjs" />
     <MauiAsset Include="..\phone-home\stpkg.js" LogicalName="phone-home/stpkg.js" />
     <MauiAsset Include="..\phone-home\tcat.js" LogicalName="phone-home/tcat.js" />
+    <MauiAsset Include="..\phone-home\stsettings" LogicalName="phone-home/stsettings" />
+    <MauiAsset Include="..\phone-home\stinfo" LogicalName="phone-home/stinfo" />
+    <MauiAsset Include="..\phone-home\st-storage" LogicalName="phone-home/st-storage" />
+    <MauiAsset Include="..\phone-home\st-git-token" LogicalName="phone-home/st-git-token" />
+    <MauiAsset Include="..\phone-home\st-askpass" LogicalName="phone-home/st-askpass" />
+    <MauiAsset Include="..\phone-home\st-update" LogicalName="phone-home/st-update" />
+    <MauiAsset Include="..\phone-home\st-gap-hook" LogicalName="phone-home/st-gap-hook" />
+    <MauiAsset Include="..\phone-home\st-wake" LogicalName="phone-home/st-wake" />
     <MauiAsset Include="..\phone-home\isogit.umd.js" LogicalName="phone-home/isogit.umd.js" Condition="Exists('..\phone-home\isogit.umd.js')" />
   </ItemGroup>
 
@@ -111,6 +119,18 @@
   </ItemGroup>
   <ItemGroup Condition="Exists('Native\git\x86_64\libgit.so')">
     <AndroidNativeLibrary Include="Native\git\x86_64\*.so" Abi="x86_64" />
+  </ItemGroup>
+
+  <!-- CURRENT Claude Code (TRIAL): Termux's glibc (libc path-patched) as assets, patchelf as a
+       native program, plus the two phone commands claude-update / claude-new. The ~400 MB
+       binary itself is downloaded on the phone by claude-update, never bundled.
+       Fetched by Native/claude-glibc/fetch-claude-glibc.sh; glibc/ and arm64-v8a/ gitignored. -->
+  <ItemGroup Condition="Exists('Native\claude-glibc\arm64-v8a\libpatchelf.so')">
+    <AndroidNativeLibrary Include="Native\claude-glibc\arm64-v8a\libpatchelf.so" Abi="arm64-v8a" />
+    <MauiAsset Include="Native\claude-glibc\glibc\*" LogicalName="claude-glibc/%(Filename)%(Extension)" />
+    <MauiAsset Include="Native\claude-glibc\setdns.js" LogicalName="claude-glibc/setdns.js" />
+    <MauiAsset Include="Native\claude-glibc\claude-update" LogicalName="claude-glibc/claude-update" />
+    <MauiAsset Include="Native\claude-glibc\claude-new" LogicalName="claude-glibc/claude-new" />
   </ItemGroup>
 
   <!-- Static ripgrep (microsoft/ripgrep-prebuilt, aarch64-musl): Claude Code's search tools.

@@ -626,6 +626,18 @@ public class SmartTerminalHandler : ViewHandler<SmartTerminalView, FrameLayout>
                 case "selectmode":
                     HandleMenuAction(type, data);
                     break;
+
+                // OSC 1339 from a shell program (terminal.html lets only known names through).
+                case "appaction":
+                    if (data == "storage")
+                        _ = RequestStorageAccessAsync();
+                    else if (data == "install")
+                        _ = OpenDownloadedUpdateAsync();
+                    else if (data == "wake-on")      // st-wake: a job starts (wishlist P14)
+                        SmartTerminal.Platforms.Android.Services.JobWakeLock.Acquire(Context);
+                    else if (data == "wake-off")     // st-wake: that job ended
+                        SmartTerminal.Platforms.Android.Services.JobWakeLock.Release();
+                    break;
             }
         }
         catch (Exception ex)
@@ -682,6 +694,71 @@ public class SmartTerminalHandler : ViewHandler<SmartTerminalView, FrameLayout>
                 }
                 break;
         }
+    }
+
+    /// <summary>
+    /// File access for the shell (phone wishlist P6/P10; operator go 2026-12-12). The app targets
+    /// SDK 28 and DECLARES the storage permissions, but never asked for them, so /sdcard stayed
+    /// closed (Termux asks the same way, via termux-setup-storage). Shows Android's own dialog;
+    /// the answer goes to files/settings/storage-access, which st-storage waits for.
+    /// </summary>
+    private static async Task RequestStorageAccessAsync()
+    {
+        string resultFile = System.IO.Path.Combine(FileSystem.AppDataDirectory, "settings", "storage-access");
+        string answer;
+        try
+        {
+            var status = await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                var read = await Permissions.RequestAsync<Permissions.StorageRead>();
+                if (read != PermissionStatus.Granted) return read;
+                return await Permissions.RequestAsync<Permissions.StorageWrite>();
+            });
+            answer = status == PermissionStatus.Granted ? "granted" : $"not granted ({status})";
+        }
+        catch (Exception ex)
+        {
+            answer = $"error: {ex.GetType().Name}: {ex.Message}";
+        }
+        try
+        {
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(resultFile)!);
+            System.IO.File.WriteAllText(resultFile, answer + "\n");
+        }
+        catch (Exception ex)
+        {
+            global::Android.Util.Log.Error("SmartTerminal", $"storage-access answer not written: {ex.Message} (answer was: {answer})");
+        }
+    }
+
+    /// <summary>
+    /// Self-update (operator go 2026-12-12): open Android's installer on the APK st-update
+    /// downloaded and checked. Only this one fixed path is ever opened. The answer (or the error)
+    /// goes to files/updates/install-answer for st-update to print.
+    /// </summary>
+    private static async Task OpenDownloadedUpdateAsync()
+    {
+        string dir = System.IO.Path.Combine(FileSystem.AppDataDirectory, "updates");
+        string apk = System.IO.Path.Combine(dir, "SmartTerminal.apk");
+        string answer;
+        try
+        {
+            if (!System.IO.File.Exists(apk))
+                answer = "error: no downloaded update at files/updates/SmartTerminal.apk";
+            else
+            {
+                await MainThread.InvokeOnMainThreadAsync(() => Launcher.Default.OpenAsync(
+                    new OpenFileRequest("Install SmartTerminal update",
+                        new ReadOnlyFile(apk, "application/vnd.android.package-archive"))));
+                answer = "installer opened";
+            }
+        }
+        catch (Exception ex)
+        {
+            answer = $"error: {ex.GetType().Name}: {ex.Message}";
+        }
+        try { System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "install-answer"), answer + "\n"); }
+        catch (Exception ex) { global::Android.Util.Log.Error("SmartTerminal", $"install answer not written: {ex.Message} ({answer})"); }
     }
 
     // --- WebViewClient ---
@@ -750,7 +827,7 @@ internal class SmartInputEditText : EditText
 
         // Make it capture keyboard but not display anything
         ImeOptions = ImeAction.None;
-        SetRawInputType(InputTypes.ClassText | InputTypes.TextFlagAutoCorrect);
+        SetRawInputType(KeyboardInputType());
         Focusable = true;
         FocusableInTouchMode = true;
     }
@@ -769,11 +846,30 @@ internal class SmartInputEditText : EditText
         WindowFocusChanged?.Invoke(hasWindowFocus);
     }
 
+    /// <summary>
+    /// What the field tells the keyboard. Default: text with autocorrect (your own keyboard, all its
+    /// functions). With `stsettings autocorrect off` (file files/settings/no-autocorrect; wishlist P17,
+    /// 2026-12-11: autocorrect mangled five short messages in one evening, one readable as a go):
+    /// no suggestions, plus the visible-password variation, because many keyboards ignore the
+    /// no-suggestions flag alone. Cost: on many keyboards that also switches off swipe typing,
+    /// which is why it is a switch and off by default. Read at every keyboard attach, so it takes
+    /// effect the next time the keyboard opens.
+    /// </summary>
+    internal static InputTypes KeyboardInputType()
+    {
+        bool noAutocorrect = false;
+        try { noAutocorrect = System.IO.File.Exists(System.IO.Path.Combine(FileSystem.AppDataDirectory, "settings", "no-autocorrect")); }
+        catch { /* unreadable settings: keep the default, the keyboard as the user knows it */ }
+        return noAutocorrect
+            ? InputTypes.ClassText | InputTypes.TextFlagNoSuggestions | InputTypes.TextVariationVisiblePassword
+            : InputTypes.ClassText | InputTypes.TextFlagAutoCorrect;
+    }
+
     public override IInputConnection OnCreateInputConnection(EditorInfo? outAttrs)
     {
         if (outAttrs != null)
         {
-            outAttrs.InputType = InputTypes.ClassText | InputTypes.TextFlagAutoCorrect;
+            outAttrs.InputType = KeyboardInputType();   // re-read on every keyboard attach
             outAttrs.ImeOptions = (ImeFlags)((int)ImeAction.None | 0x2000000);
 
             // Tell the keyboard where the cursor is and what stands before it, at attach

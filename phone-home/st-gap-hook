@@ -1,0 +1,77 @@
+#!/system/bin/sh
+# st-gap-hook: tells a Claude session on the phone that time passed (wishlist P22).
+#
+# A session cannot see time pass between its own steps. Wired as a Claude Code hook on
+# PreToolUse and UserPromptSubmit, this remembers when the session last acted; when the next
+# step comes more than GAP_MIN_S later, it adds one line to the session's context:
+#   [st-gap] resumed after 8 h 38 min; the app was in the background for 8 h 30 min of it
+# The background part comes from files/state/pauses.log, written by the app (App.cs), so the
+# session can tell "the phone put the app away" from "nobody typed". Never blocks: exit 0 always.
+#
+#   st-gap-hook install     add the hook to this Claude's settings (CLAUDE_CONFIG_DIR, else ~/.claude)
+#   st-gap-hook uninstall   remove it again
+#   (no argument)           the hook itself: reads Claude's hook JSON on stdin
+F=/data/data/com.holger.smartterminal/files
+[ -d "$F" ] || F="${ST_FILES_DIR:-$HOME}"           # off the phone (tests): a stand-in folder
+STATE="$F/state"
+GAP_MIN_S="${ST_GAP_MIN_S:-300}"
+SELF="$F/bin/st-gap-hook"; [ -x "$SELF" ] || SELF="$0"
+
+settings_file() { echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; }
+
+case "$1" in
+  install|uninstall)
+    S=$(settings_file); mkdir -p "$(dirname "$S")"
+    node -e '
+      const fs=require("fs"), [file, mode, cmd]=process.argv.slice(1);
+      let cfg={}; try { cfg=JSON.parse(fs.readFileSync(file,"utf8")); } catch (e) { if (fs.existsSync(file)) { console.error("st-gap-hook: "+file+" is not valid JSON; not touching it"); process.exit(1); } }
+      cfg.hooks=cfg.hooks||{};
+      let changed=0;
+      for (const ev of ["PreToolUse","UserPromptSubmit"]) {
+        const list=(cfg.hooks[ev]=cfg.hooks[ev]||[]);
+        const idx=list.findIndex(g=>(g.hooks||[]).some(h=>String(h.command||"").includes("st-gap-hook")));
+        if (mode==="install" && idx<0) { list.push(ev==="PreToolUse"?{matcher:"*",hooks:[{type:"command",command:cmd}]}:{hooks:[{type:"command",command:cmd}]}); changed++; }
+        if (mode==="uninstall" && idx>=0) { list.splice(idx,1); changed++; }
+        if (!list.length) delete cfg.hooks[ev];
+      }
+      if (!Object.keys(cfg.hooks).length) delete cfg.hooks;
+      fs.writeFileSync(file, JSON.stringify(cfg,null,2)+"\n");
+      console.log(mode+": "+(changed?changed+" hook entr"+(changed===1?"y":"ies")+" changed":"nothing to change")+" in "+file+(mode==="install"?" (takes effect in Claude sessions started from now on)":""));
+    ' "$S" "$1" "$SELF"
+    exit $? ;;
+esac
+
+# --- the hook ---
+mkdir -p "$STATE" 2>/dev/null
+INPUT=$(cat)
+SID=$(printf '%s' "$INPUT" | sed -n 's/.*"session_id" *: *"\([A-Za-z0-9_-]*\)".*/\1/p' | head -1)
+EVENT=$(printf '%s' "$INPUT" | sed -n 's/.*"hook_event_name" *: *"\([A-Za-z]*\)".*/\1/p' | head -1)
+[ -n "$SID" ] || SID=unknown
+NOW=$(date +%s)
+LAST_FILE="$STATE/gap-$SID"
+LAST=$(cat "$LAST_FILE" 2>/dev/null)
+echo "$NOW" > "$LAST_FILE" 2>/dev/null
+case "$LAST" in ''|*[!0-9]*) exit 0 ;; esac          # first step of this session: nothing to compare
+GAP=$((NOW - LAST))
+[ "$GAP" -ge "$GAP_MIN_S" ] || exit 0
+
+fmt() { s=$1; h=$((s / 3600)); m=$(((s % 3600) / 60)); if [ "$h" -gt 0 ]; then echo "$h h $m min"; else echo "$m min"; fi; }
+# Seconds of [LAST, NOW] the app spent in the background, from the app's pause log.
+BG=0
+if [ -f "$STATE/pauses.log" ]; then
+  BG=$(awk -v a="$LAST" -v b="$NOW" '{ s=($1>a)?$1:a; e=($2<b)?$2:b; if (e>s) t+=e-s } END { print t+0 }' "$STATE/pauses.log")
+fi
+if [ "$BG" -gt 0 ]; then
+  MSG="[st-gap] resumed after $(fmt "$GAP"); the app was in the background for $(fmt "$BG") of it. Re-read anything time-dependent (clock, bus, processes) before citing it."
+elif [ -f "$STATE/pauses.log" ]; then
+  MSG="[st-gap] resumed after $(fmt "$GAP"); the app stayed in the foreground the whole time (idle, not suspended). Re-read anything time-dependent before citing it."
+else
+  MSG="[st-gap] resumed after $(fmt "$GAP"); whether the app was in the background is unknown (no pause log: app built before P22). Re-read anything time-dependent before citing it."
+fi
+if [ "$EVENT" = "PreToolUse" ]; then
+  # PreToolUse output reaches the model only as JSON additionalContext.
+  node -e 'console.log(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:process.argv[1]}}))' "$MSG"
+else
+  echo "$MSG"
+fi
+exit 0

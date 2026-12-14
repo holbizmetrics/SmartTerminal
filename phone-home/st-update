@@ -1,0 +1,66 @@
+#!/system/bin/sh
+# st-update: install a newer SmartTerminal WITHOUT the cable (operator go 2026-12-12).
+#
+# The desktop publishes a build with tools/publish-phone-apk.sh to the GitHub prerelease
+# `phone-latest` (APK + its sha256 + the commit it was built from). This script compares that
+# commit with the running app's, downloads the APK, checks its sha256, and asks the app to open
+# Android's installer. Android shows its own dialog, and it only accepts an APK signed with the
+# same key as the installed app, so a foreign APK cannot replace this one.
+#
+#   st-update          check, and offer to install if newer
+#   st-update check    only say whether a newer build exists
+#
+# Installing RESTARTS the app: every running tab (and any Claude session in it) ends. Your home
+# folder stays (it is an update, not a reinstall).
+F=/data/data/com.holger.smartterminal/files
+U="$F/updates"
+API=https://api.github.com/repos/holbizmetrics/SmartTerminal/releases/tags/phone-latest
+mkdir -p "$U"
+
+fail() { echo "st-update: $*" >&2; exit 1; }
+
+INFO=$(curl -fsSL "$API") || fail "could not ask GitHub for the phone-latest release (network? no build published yet?)"
+field() {   # field <name>: from the release JSON, via the app's own node
+  printf '%s' "$INFO" | node -e '
+    let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>{
+      const r=JSON.parse(s), want=process.argv[1];
+      if (want==="commit") { const m=/commit:\s*([0-9a-f]{7,40})/.exec(r.body||""); console.log(m?m[1].slice(0,7):""); return; }
+      const a=(r.assets||[]).find(x=>x.name===want); console.log(a?a.browser_download_url+" "+a.size:"");
+    });' "$1"
+}
+NEW=$(field commit)
+[ -n "$NEW" ] || fail "the phone-latest release names no commit; not installing an unknown build"
+MINE=$(printf '%s' "$ST_APP_VERSION" | sed -n 's/.*(\([0-9a-f]\{7\}\)).*/\1/p')
+echo "installed: ${MINE:-unknown (app built before stinfo)}   published: $NEW"
+if [ "$MINE" = "$NEW" ]; then echo "Up to date."; exit 0; fi
+[ "$1" = "check" ] && { echo "A different build is published. Run st-update to install it."; exit 0; }
+
+set -- $(field SmartTerminal.apk); APK_URL=$1; APK_SIZE=$2
+set -- $(field SmartTerminal.apk.sha256); SHA_URL=$1
+[ -n "$APK_URL" ] && [ -n "$SHA_URL" ] || fail "the release lacks SmartTerminal.apk or its .sha256"
+
+FREE_KB=$(df -k "$F" | tail -1 | awk '{print $4}')
+NEED_KB=$(( APK_SIZE * 2 / 1024 ))
+[ "$FREE_KB" -gt "$NEED_KB" ] || fail "not enough free space: need about $((NEED_KB/1024)) MB, have $((FREE_KB/1024)) MB"
+
+echo "Downloading $((APK_SIZE/1048576)) MB..."
+rm -f "$U/SmartTerminal.apk" "$U/SmartTerminal.apk.part" "$U/install-answer"
+curl -fSL --progress-bar -o "$U/SmartTerminal.apk.part" "$APK_URL" || fail "download failed"
+WANT=$(curl -fsSL "$SHA_URL" | awk '{print $1}')
+GOT=$(sha256sum "$U/SmartTerminal.apk.part" | awk '{print $1}')
+[ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || { rm -f "$U/SmartTerminal.apk.part"; fail "sha256 does not match (download damaged?): nothing installed"; }
+mv "$U/SmartTerminal.apk.part" "$U/SmartTerminal.apk"
+echo "Download checked (sha256 matches)."
+
+echo
+echo "Installing restarts SmartTerminal: ALL tabs end, including running Claude sessions."
+echo "Your home folder stays. Push or save anything you need first."
+printf "Install now? [y/N] "
+read -r reply
+case "$reply" in y|Y|yes) ;; *) echo "Not installed. The APK stays in $U; run st-update again to install."; exit 0 ;; esac
+
+printf '\033]1339;install\007'
+i=0; while [ ! -s "$U/install-answer" ] && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
+[ -s "$U/install-answer" ] || fail "no answer from the app after 30 s (an app built before st-update cannot install)"
+echo "App: $(cat "$U/install-answer")"
+echo "If Android says installs from SmartTerminal are not allowed: tap Settings in that message, allow it once, then run st-update again."

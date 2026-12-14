@@ -1,0 +1,95 @@
+#!/system/bin/sh
+# claude-update: install or update the CURRENT Claude Code (Anthropic's linux-arm64 build) for
+# SmartTerminal. Run it in a terminal tab; `claude-new` then starts the installed version.
+#
+#   claude-update            newest release (asks the npm registry which one that is)
+#   claude-update 2.1.334    a specific release
+#
+# What it does, and why each step:
+#   1. downloads downloads.claude.ai/claude-code-releases/<ver>/manifest.json and the
+#      linux-arm64 binary (~400 MB), and REFUSES the binary unless its sha256 equals the
+#      manifest's checksum;
+#   2. points the binary's loader and library path at the app's own glibc (patchelf), because
+#      Android has no /lib/ld-linux-aarch64.so.1;
+#   3. starts it once (`--version`) and only then switches `current` to it. A failed update
+#      leaves the working version in place.
+# The app unpacks glibc and patchelf at start (NodeRuntimeService.SetupClaudeNative).
+# Auto-update inside Claude Code is off on purpose: it would replace the patched binary.
+
+F=/data/data/com.holger.smartterminal/files
+C="$F/claude-native"
+LIB="$C/lib"
+NATIVE=$(dirname "$(readlink "$F/bin/git")")
+PATCHELF="$NATIVE/libpatchelf.so"
+export LD_LIBRARY_PATH="$F/lib:$NATIVE"
+export TMPDIR="${TMPDIR:-$F/tmp}"
+mkdir -p "$TMPDIR"
+
+fail() { echo "claude-update: $*" >&2; exit 1; }
+
+[ -x "$LIB/ld-linux-aarch64.so.1" ] || fail "the app's glibc is missing in $LIB (restart the app; if it persists the build lacks it: Native/claude-glibc/fetch-claude-glibc.sh)"
+[ -x "$PATCHELF" ] || fail "patchelf is not bundled ($PATCHELF)"
+command -v curl >/dev/null || fail "curl not found"
+command -v node >/dev/null || fail "node not found (needed to read JSON)"
+
+json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v=JSON.parse(s);for(const k of process.argv[1].split("."))v=v?.[k];if(v==null)process.exit(3);console.log(v)})' "$1"; }
+
+VER="$1"
+if [ -z "$VER" ]; then
+  VER=$(curl -fsSL https://registry.npmjs.org/@anthropic-ai/claude-code/latest | json version) \
+    || fail "could not ask the npm registry for the newest version (network?)"
+fi
+case "$VER" in ""|*[!0-9.]*) fail "not a version number: '$VER'";; esac
+
+CURRENT=$(readlink "$C/current" 2>/dev/null)
+if [ -x "$C/versions/$VER" ]; then
+  ln -sfn "versions/$VER" "$C/current"
+  echo "claude-update: $VER is already installed${CURRENT:+ (was: $CURRENT)}; current -> $VER"
+  exit 0
+fi
+
+# ~400 MB download plus the patched copy in place: ask for 900 MB free.
+FREE_KB=$(df -k "$F" | tail -1 | awk '{print $4}')
+case "$FREE_KB" in ""|*[!0-9]*) echo "claude-update: could not read free space; continuing" >&2;;
+  *) [ "$FREE_KB" -ge 921600 ] || fail "needs ~900 MB free, the phone has $((FREE_KB/1024)) MB";; esac
+
+BASE="https://downloads.claude.ai/claude-code-releases/$VER"
+WORK="$C/tmp"
+rm -rf "$WORK"; mkdir -p "$WORK" "$C/versions"
+
+echo "claude-update: $VER -- reading the manifest"
+curl -fsSL "$BASE/manifest.json" -o "$WORK/manifest.json" || fail "no manifest for $VER"
+WANT=$(json platforms.linux-arm64.checksum < "$WORK/manifest.json") || fail "manifest has no linux-arm64 checksum"
+
+echo "claude-update: downloading the linux-arm64 binary (~400 MB)"
+curl -fL --progress-bar "$BASE/linux-arm64/claude" -o "$WORK/claude" || fail "download failed"
+GOT=$(sha256sum "$WORK/claude" | cut -d' ' -f1)
+if [ "$GOT" != "$WANT" ]; then
+  rm -rf "$WORK"
+  fail "checksum MISMATCH (got $GOT, manifest says $WANT) -- nothing installed"
+fi
+echo "claude-update: checksum OK ($GOT)"
+
+"$PATCHELF" --set-interpreter "$LIB/ld-linux-aarch64.so.1" --set-rpath "$LIB" "$WORK/claude" \
+  || fail "patchelf failed"
+chmod 700 "$WORK/claude"
+
+SAID=$(HOME="$WORK" LD_PRELOAD= "$WORK/claude" --version 2>&1)
+case "$SAID" in
+  *"$VER"*) ;;
+  *) rm -rf "$WORK"; fail "start test failed, nothing switched. It said: $SAID";;
+esac
+
+mv "$WORK/claude" "$C/versions/$VER"
+ln -sfn "versions/$VER" "$C/current"
+rm -rf "$WORK"
+
+# Keep the new version and the one before it; older ones only cost disk.
+for old in $(ls "$C/versions" 2>/dev/null); do
+  [ "$old" = "$VER" ] && continue
+  [ "versions/$old" = "$CURRENT" ] && continue
+  rm -f "$C/versions/$old" && echo "claude-update: removed old version $old"
+done
+
+echo "claude-update: installed $VER (start test said: $SAID)${CURRENT:+; previous kept: $CURRENT}"
+echo "Start it with: claude-new"

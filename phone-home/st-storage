@@ -1,0 +1,47 @@
+#!/system/bin/sh
+# st-storage: open the phone's shared folders (Download, Pictures, DCIM, ...) to this terminal,
+# the way Termux's termux-setup-storage does (phone wishlist P6/P10; operator go 2026-12-12).
+#
+# It asks the APP (escape sequence OSC 1339), the app shows Android's own "Allow access to
+# files?" dialog, and the answer comes back in files/settings/storage-access. With access,
+# ~/storage gets links to the usual folders. Run it again any time: it only adds what is missing.
+F=/data/data/com.holger.smartterminal/files
+ANSWER="$F/settings/storage-access"
+SHARED=/storage/emulated/0
+mkdir -p "$F/settings"
+
+can_read() { ls "$SHARED" >/dev/null 2>&1; }
+
+if can_read; then
+  echo "File access: already allowed."
+else
+  rm -f "$ANSWER"
+  printf '\033]1339;storage\007'
+  echo "Android is asking for file access now: answer the dialog on the screen."
+  i=0
+  while [ ! -s "$ANSWER" ] && [ $i -lt 120 ]; do sleep 1; i=$((i+1)); done
+  if [ ! -s "$ANSWER" ]; then
+    echo "st-storage: no answer from the app after 120 s (an app built before st-storage cannot ask)." >&2
+    exit 1
+  fi
+  echo "Answer: $(cat "$ANSWER")"
+  if ! can_read; then
+    echo "st-storage: still no access to $SHARED. Allow it in Android: Settings > Apps > SmartTerminal > Permissions > Files and media." >&2
+    exit 1
+  fi
+fi
+
+mkdir -p "$HOME/storage"
+link() {   # link <name in ~/storage> <folder on the phone>
+  [ -d "$2" ] || return 0
+  [ -e "$HOME/storage/$1" ] || [ -L "$HOME/storage/$1" ] || ln -s "$2" "$HOME/storage/$1"
+}
+link shared    "$SHARED"
+link downloads "$SHARED/Download"
+link pictures  "$SHARED/Pictures"
+link dcim      "$SHARED/DCIM"
+link music     "$SHARED/Music"
+link movies    "$SHARED/Movies"
+link documents "$SHARED/Documents"
+echo "Ready: ~/storage has $(ls "$HOME/storage" | wc -l | tr -d ' ') link(s): $(ls "$HOME/storage" | tr '\n' ' ')"
+echo "Example: ls ~/storage/downloads"

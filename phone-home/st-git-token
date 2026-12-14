@@ -1,0 +1,60 @@
+#!/system/bin/sh
+# st-git-token: take a GitHub token OUT of a repo's .git/config (where `git clone https://TOKEN@...`
+# leaves it in plain text) and have git read it from a token file instead (mode 600).
+# Operator go 2026-12-12 (the phone's bus clone had its token in .git/config since 2026-12-03).
+#
+#   st-git-token [repo-folder]     default: ~/securedchat-bus
+#
+# How: the remote URL loses its token; core.askPass points at st-askpass, which git starts
+# DIRECTLY (no shell: this git cannot start one, so a credential.helper would not run);
+# st-askpass answers with the token file named in smartterminal.tokenfile.
+# Safe: after the change it asks GitHub (git ls-remote); if that fails, the old URL is put back.
+# Never prints the token.
+REPO="${1:-$HOME/securedchat-bus}"
+BIN=/data/data/com.holger.smartterminal/files/bin
+cd "$REPO" 2>/dev/null || { echo "st-git-token: no folder $REPO" >&2; exit 2; }
+git rev-parse --git-dir >/dev/null 2>&1 || { echo "st-git-token: $REPO is not a git repo" >&2; exit 2; }
+
+OLD_URL=$(git config --get remote.origin.url)
+case "$OLD_URL" in
+  https://*@github.com/*) ;;
+  "") echo "st-git-token: no remote 'origin' in $REPO" >&2; exit 2 ;;
+  *)  echo "Nothing to do: the remote URL of $REPO holds no token."; exit 0 ;;
+esac
+TOKEN=$(printf '%s' "$OLD_URL" | sed -n 's|^https://\([^@]*\)@github.com/.*|\1|p' | sed 's|^[^:]*:||')
+CLEAN_URL=$(printf '%s' "$OLD_URL" | sed 's|^https://[^@]*@github.com/|https://github.com/|')
+[ -n "$TOKEN" ] || { echo "st-git-token: could not read the token part of the URL" >&2; exit 2; }
+
+# Which file holds it: an existing token file with the SAME token, else a new ~/.git-token-<repo>.
+FILE=""; CREATED=""
+for f in "$HOME/.bus-token" "$HOME/.gh-token"; do
+  [ -s "$f" ] && [ "$(tr -d '\r\n' < "$f")" = "$TOKEN" ] && { FILE="$f"; break; }
+done
+if [ -z "$FILE" ]; then
+  FILE="$HOME/.git-token-$(basename "$REPO")"
+  ( umask 077; printf '%s\n' "$TOKEN" > "$FILE" ); CREATED="$FILE"
+  echo "Token saved to $FILE (mode 600)."
+else
+  echo "Token already in $FILE: using that file."
+fi
+chmod 600 "$FILE"
+
+git config remote.origin.url "$CLEAN_URL"
+git config core.askPass "$BIN/st-askpass"
+git config smartterminal.tokenfile "$FILE"
+
+echo "Checking with GitHub (git ls-remote)..."
+if git ls-remote origin >/dev/null 2>&1; then
+  echo "OK: $REPO now reads its token from $FILE; .git/config holds no token."
+  if grep -q "$TOKEN" .git/config; then
+    echo "WARNING: the token still appears in .git/config (another entry). Look at it: git config --list --show-origin" >&2
+    exit 1
+  fi
+else
+  git config remote.origin.url "$OLD_URL"
+  git config --unset core.askPass
+  git config --unset smartterminal.tokenfile
+  [ -n "$CREATED" ] && rm -f "$CREATED"     # a failed run leaves no extra token file behind
+  echo "st-git-token: GitHub refused the new setup, so the OLD settings are back (token in .git/config as before)." >&2
+  exit 1
+fi

@@ -43,18 +43,28 @@ else
   # kept adding git objects during the copy, so the phone always had more. Files that appear
   # during the copy are not the backup's job; a file listed before and missing from the
   # archive is, unless it was deleted meanwhile (lock files).
-  LIST_BEFORE=$(mktemp); LIST_ARCHIVE=$(mktemp); LIST_NOW=$(mktemp)
+  LIST_BEFORE=$(mktemp); LIST_ARCHIVE=$(mktemp); LIST_NOW=$(mktemp); SIZES_BEFORE=$(mktemp); SIZES_NOW=$(mktemp)
+  # Sizes too, not only names: a name-only check passed a truncated file (Astra/Codex review
+  # 2026-12-11). tools/backup-size-check.sh judges files whose size did not change meanwhile.
+  file_sizes() { adb_do shell "run-as $PACKAGE find files/home -type f -exec stat -c '%s %n' {} +" | tr -d '\r' | sort -k2; }
   adb_do shell "run-as $PACKAGE find files/home" | tr -d '\r' | sed 's:/$::' | sort > "$LIST_BEFORE"
+  file_sizes > "$SIZES_BEFORE"
   adb_do exec-out run-as "$PACKAGE" tar -cf - files/home > "$BACKUP_FILE"
-  tar -tf "$BACKUP_FILE" 2>/dev/null | sed 's:/$::' | sort > "$LIST_ARCHIVE"
+  tar -tf "$BACKUP_FILE" | sed 's:/$::' | sort > "$LIST_ARCHIVE"
   adb_do shell "run-as $PACKAGE find files/home" | tr -d '\r' | sed 's:/$::' | sort > "$LIST_NOW"
+  file_sizes > "$SIZES_NOW"
   # missing = listed before, not in the archive, and still on the phone
   MISSING=$(comm -23 "$LIST_BEFORE" "$LIST_ARCHIVE" | comm -12 - "$LIST_NOW")
   N_BEFORE=$(wc -l < "$LIST_BEFORE" | tr -d ' ')
   N_ARCHIVE=$(wc -l < "$LIST_ARCHIVE" | tr -d ' ')
   N_MISSING=$(printf '%s' "$MISSING" | grep -c . || true)
   echo "BACKUP: before_copy=$N_BEFORE in_archive=$N_ARCHIVE missing=$N_MISSING file=$BACKUP_FILE"
-  rm -f "$LIST_BEFORE" "$LIST_ARCHIVE" "$LIST_NOW"
+  "$REPO_ROOT/tools/backup-size-check.sh" "$SIZES_BEFORE" "$SIZES_NOW" "$BACKUP_FILE"; SIZE_RC=$?
+  rm -f "$LIST_BEFORE" "$LIST_ARCHIVE" "$LIST_NOW" "$SIZES_BEFORE" "$SIZES_NOW"
+  if [ "$SIZE_RC" != "0" ]; then
+    echo "STOP: files in the backup do not have their size on the phone (or the check could not run). Not installing." >&2
+    exit 3
+  fi
   if [ "$N_MISSING" != "0" ] || [ "$N_ARCHIVE" = "0" ] || [ "$N_BEFORE" = "0" ]; then
     printf '%s\n' "$MISSING" | head -5 | sed 's/^/  missing: /' >&2
     echo "STOP: the backup does not hold everything that was on the phone. Not installing." >&2

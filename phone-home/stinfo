@@ -1,0 +1,44 @@
+#!/system/bin/sh
+# stinfo: one look at what this SmartTerminal has and runs (phone wishlist: "show which Claude
+# runs"; operator go 2026-12-12). Read-only: it changes nothing and prints no secret, only
+# whether a token file exists. Fast: no Claude is started; versions are read from files.
+F=/data/data/com.holger.smartterminal/files
+J="$F/claude-js/package.json"
+C="$F/claude-native"
+
+val() { [ -n "$1" ] && echo "$1" || echo "$2"; }
+
+echo "SmartTerminal  $(val "$ST_APP_VERSION" "version unknown (app built before stinfo)")"
+
+# The two Claudes. `claude` = bundled JavaScript build; `claude-new` = current build (claude-update).
+old=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$J" 2>/dev/null | head -1)
+echo "claude         $(val "$old" "not installed ($J missing)")"
+if [ -L "$C/current" ]; then
+  echo "claude-new     $(readlink "$C/current" | sed 's|^versions/||')  (claude-update installs newer)"
+elif [ -x "$F/cc-native-trial/versions/2.1.334" ]; then
+  echo "claude-new     2.1.334, the 2026-12-03 trial build (run claude-update to install properly)"
+else
+  echo "claude-new     not installed (run claude-update)"
+fi
+
+# What runs now. Android lets an app see only its own processes: these are this app's.
+running=$(ps -A -o PID,ETIME,ARGS 2>/dev/null | grep -E 'claude-js/cli\.js|claude-native/|cc-native-trial/' | grep -v grep)
+if [ -n "$running" ]; then
+  echo "running:"
+  echo "$running" | while read -r pid etime rest; do
+    case "$rest" in *cli.js*) what=claude;; *) what=claude-new;; esac
+    echo "  pid $pid  $what  for $etime"
+  done
+else
+  echo "running        no Claude session (control: ps lists $(ps -A -o PID 2>/dev/null | tail -n +2 | wc -l | tr -d ' ') process(es) of this app)"
+fi
+
+# Free space where everything lives (the app's data folder).
+df -k "$F" 2>/dev/null | tail -1 | awk '{ printf "free space     %.1f GB of %.1f GB (%s used)\n", $4/1048576, $2/1048576, $5 }'
+
+# Bus.
+echo "bus name       $(val "$BUS_ID" "not set in this shell")"
+[ -e "$F/settings/ai-support" ] && ai=on || ai=off
+echo "ai support     $ai  (stsettings ai on|off: each Claude session gets its own bus name)"
+[ -s "$HOME/.bus-token" ] && echo "bus token      present (~/.bus-token)" || echo "bus token      none (~/.bus-token missing or empty)"
+[ -s "$HOME/.gh-token" ]  && echo "github token   present (~/.gh-token)"  || echo "github token   none (~/.gh-token missing or empty)"

@@ -6,8 +6,12 @@ namespace SmartTerminal.Views;
 /// Multi-tab terminal page. Each tab is an independent TerminalPage
 /// with its own PTY session via PtyServiceFactory.
 ///
-/// Tab bar at bottom with + button to add new tabs.
-/// Swipe or tap to switch. Long-press to close.
+/// Tab bar at bottom with + button to add new tabs. Tap a tab to switch.
+/// Closing (2026-12-10, operator: an exited tab "stays open and becomes useless"):
+///   - the × on each tab closes it; if its program is still running, it asks first;
+///   - a tab whose shell exits (`exit`) closes itself, unless the shell died within
+///     <see cref="MinRunForAutoClose"/> of starting (then the message stays visible);
+///   - closing the last tab opens a fresh one, so the app is never empty.
 /// </summary>
 public class TabbedTerminalPage : ContentPage
 {
@@ -19,12 +23,28 @@ public class TabbedTerminalPage : ContentPage
     private readonly ContentView _terminalContainer;
     private int _tabCounter = 0;
 
+    // Free-space warning (operator 2026-12-11: "could maybe even be stated on the tab").
+    // Hidden while space is fine; amber below LowSpaceBytes, red below CriticalSpaceBytes.
+    // The thresholds are the session's proposal, not measured needs: a claude-update alone
+    // needs about 900 MB, and the phone was at 99 % full on 2026-12-08.
+    private const long LowSpaceBytes = 2L * 1024 * 1024 * 1024;
+    private const long CriticalSpaceBytes = 500L * 1024 * 1024;
+    private static readonly TimeSpan SpaceCheckInterval = TimeSpan.FromSeconds(60);
+    private readonly Button _spaceWarning;
+
+    // A shell that ends sooner than this after starting failed to start; its tab stays open
+    // so the error is readable (and a dying last tab cannot reopen itself in a loop).
+    private static readonly TimeSpan MinRunForAutoClose = TimeSpan.FromSeconds(2);
+
     private class TabSession
     {
         public string Title { get; set; } = "";
         public IPtyService Pty { get; set; } = null!;
         public SmartTerminalView Terminal { get; set; } = null!;
         public Button TabButton { get; set; } = null!;
+        public View TabChip { get; set; } = null!;     // title button + × button, as one item
+        public DateTime StartedUtc { get; set; }
+        public bool Closed { get; set; }
     }
 
     public TabbedTerminalPage(IPtyServiceFactory factory)
@@ -81,8 +101,40 @@ public class TabbedTerminalPage : ContentPage
         _tabBar.Add(addButton);
 
         tabBarScroll.Content = _tabBar;
-        Grid.SetRow(tabBarScroll, 1);
-        _rootLayout.Add(tabBarScroll);
+
+        // The warning sits OUTSIDE the scrolling tab strip, at the right edge, so many tabs
+        // cannot push it out of sight.
+        _spaceWarning = new Button
+        {
+            IsVisible = false,
+            FontSize = 12,
+            HeightRequest = 36,
+            CornerRadius = 4,
+            Padding = new Thickness(8, 0),
+            Margin = new Thickness(0, 2, 4, 2),
+            BackgroundColor = Color.FromArgb("#2a2a4a"),
+        };
+        _spaceWarning.Clicked += async (s, e) =>
+        {
+            var free = FreeSpaceBytes();
+            await DisplayAlert("Phone storage is low",
+                $"{(free is long f ? FormatGb(f) : "Unknown")} free. A full phone can stop programs from " +
+                "saving their work, and a Claude Code update needs about 900 MB. Free some space in " +
+                "Android's storage settings.", "OK");
+        };
+
+        var tabBarRow = new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
+            BackgroundColor = Color.FromArgb("#0f0f23"),
+        };
+        tabBarRow.Add(tabBarScroll, 0, 0);
+        tabBarRow.Add(_spaceWarning, 1, 0);
+        Grid.SetRow(tabBarRow, 1);
+        _rootLayout.Add(tabBarRow);
+
+        UpdateSpaceWarning();
+        Dispatcher.StartTimer(SpaceCheckInterval, () => { UpdateSpaceWarning(); return true; });
 
         Content = _rootLayout;
 
@@ -114,30 +166,61 @@ public class TabbedTerminalPage : ContentPage
             Padding = new Thickness(8, 0),
         };
 
+        var closeButton = new Button
+        {
+            Text = "×",
+            FontSize = 16,
+            WidthRequest = 32,
+            HeightRequest = 36,
+            BackgroundColor = Color.FromArgb("#1a1a3e"),
+            TextColor = Color.FromArgb("#a0a0b0"),
+            CornerRadius = 4,
+            Padding = 0,
+        };
+        var chip = new HorizontalStackLayout { Spacing = 0, Children = { tabButton, closeButton } };
+
         var session = new TabSession
         {
             Title = title,
             Pty = pty,
             Terminal = terminal,
             TabButton = tabButton,
+            TabChip = chip,
         };
-
-        var index = _sessions.Count;
         _sessions.Add(session);
 
-        // Tab click → switch
-        tabButton.Clicked += (s, e) => SwitchToTab(index);
+        // Switch and close by the session itself: positions shift once tabs can close.
+        tabButton.Clicked += (s, e) => SwitchToTab(session);
+        closeButton.Clicked += async (s, e) => await CloseTabAsync(session, askIfRunning: true);
 
         // Insert before the "+" button
-        _tabBar.Insert(_tabBar.Count - 1, tabButton);
+        _tabBar.Insert(_tabBar.Count - 1, chip);
 
         // Per-tab line buffer for the no-TTY case (pipe shell / no shell). A real
         // PTY does its own echo + line discipline, so we bypass this for it.
         var lineBuf = new System.Text.StringBuilder();
 
+        // Set once the shell was started; together with !IsRunning it means "the shell is gone".
+        var shellStarted = false;
+        var deadNoticeShown = false;
+
         // Wire terminal ↔ PTY
         terminal.InputReceived += async (data) =>
         {
+            // The shell ended or never started: echoing keys here would look like a working
+            // terminal that silently runs nothing (operator 2026-12-10: the tab "becomes useless";
+            // Astra/Codex review 2026-12-11). Say so once, and drop the keys.
+            if (shellStarted && !pty.IsRunning)
+            {
+                if (!deadNoticeShown)
+                {
+                    deadNoticeShown = true;
+                    terminal.WriteOutput?.Invoke(
+                        "\r\n\x1b[33m[No shell is running in this tab. Tap × to close it, or + for a new tab.]\x1b[0m\r\n");
+                }
+                return;
+            }
+
             // Real PTY (cooked mode) echoes + line-edits itself — just forward.
             if (pty.IsRunning && pty.EchoesInput)
             {
@@ -179,7 +262,6 @@ public class TabbedTerminalPage : ContentPage
                 pty.Resize(rows, cols);
         };
 
-        var shellStarted = false;
         terminal.TerminalReady += async (cols, rows) =>
         {
             // "ready" fires again if the WebView ever reloads (renderer restart,
@@ -192,11 +274,15 @@ public class TabbedTerminalPage : ContentPage
                 return;
             }
             shellStarted = true;
+            if (SpaceIsLow(out var freeNow))
+                terminal.WriteOutput?.Invoke(
+                    $"\x1b[33m[Low storage: {FormatGb(freeNow)} free. Tap the warning at the bottom right for details.]\x1b[0m\r\n");
 
             var shell = FindShell();
             terminal.WriteOutput?.Invoke(
                 $"\x1b[36m{title}\x1b[0m — {shell}\r\n" +
                 "\x1b[90mInline media: tcat <file.mmd|svg|png|mp3> (OSC 1338)\x1b[0m\r\n\r\n");
+            session.StartedUtc = DateTime.UtcNow;
             await pty.StartAsync(shell, rows, cols);
 
 #if ANDROID
@@ -229,21 +315,73 @@ public class TabbedTerminalPage : ContentPage
 
         pty.ProcessExited += (code) =>
         {
-            MainThread.BeginInvokeOnMainThread(() =>
+            MainThread.BeginInvokeOnMainThread(async () =>
             {
+                if (session.Closed) return;   // closed by × (Stop() ends the shell too)
+                UpdateKeepAlive();            // this may have been the last running shell
+                var ran = DateTime.UtcNow - session.StartedUtc;
+                if (ran >= MinRunForAutoClose)
+                {
+                    await CloseTabAsync(session, askIfRunning: false);
+                    return;
+                }
                 terminal.WriteOutput?.Invoke(
-                    $"\r\n\x1b[33m[Tab '{title}' exited: {code}]\x1b[0m\r\n");
+                    $"\r\n\x1b[33m[Tab '{title}' exited: {code} after {ran.TotalSeconds:0.0} s; tap × to close]\x1b[0m\r\n");
                 tabButton.TextColor = Color.FromArgb("#666666");
             });
         };
 
         // Switch to new tab
-        SwitchToTab(index);
+        SwitchToTab(session);
     }
 
-    private void SwitchToTab(int index)
+    private async Task CloseTabAsync(TabSession session, bool askIfRunning)
     {
-        if (index < 0 || index >= _sessions.Count) return;
+        if (session.Closed) return;
+        if (askIfRunning && session.Pty.IsRunning)
+        {
+            bool close = await DisplayAlert("Close this tab?",
+                $"'{session.Title}' is still running. Closing ends its program.", "Close", "Cancel");
+            if (!close || session.Closed) return;
+        }
+        session.Closed = true;
+
+        int position = _sessions.IndexOf(session);
+        bool wasActive = position == _activeIndex;
+        _sessions.Remove(session);
+        _tabBar.Remove(session.TabChip);
+        try
+        {
+            session.Pty.Stop();
+            if (session.Pty is IDisposable disposable) disposable.Dispose();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"SmartTerminal: closing '{session.Title}': {ex.Message}");
+        }
+        UpdateKeepAlive();            // the closed tab is out of _sessions already
+
+        if (_sessions.Count == 0)
+        {
+            _activeIndex = -1;
+            AddTab();                 // never leave the app without a tab
+            return;
+        }
+        if (wasActive)
+        {
+            _activeIndex = -1;
+            SwitchToTab(_sessions[Math.Min(position, _sessions.Count - 1)]);
+        }
+        else if (position < _activeIndex)
+        {
+            _activeIndex--;           // the active tab moved one place left
+        }
+    }
+
+    private void SwitchToTab(TabSession session)
+    {
+        int index = _sessions.IndexOf(session);
+        if (index < 0) return;
 
         // Deactivate old tab
         if (_activeIndex >= 0 && _activeIndex < _sessions.Count)
@@ -253,7 +391,6 @@ public class TabbedTerminalPage : ContentPage
 
         // Activate new tab
         _activeIndex = index;
-        var session = _sessions[index];
         session.TabButton.BackgroundColor = Color.FromArgb("#e94560");
         _terminalContainer.Content = session.Terminal;
 
@@ -277,14 +414,74 @@ public class TabbedTerminalPage : ContentPage
         return "/system/bin/sh";
     }
 
-    protected override void OnDisappearing()
+    // NO OnDisappearing teardown, deliberately (same fix as 96f6741 on the old TerminalPage,
+    // which this page had kept: Astra/Codex review 2026-12-11). MAUI can raise OnDisappearing
+    // when the app is backgrounded, and stopping every PTY there would end all sessions on an
+    // app switch -- the opposite of what the keep-alive service is for. Sessions end when their
+    // tab is closed (CloseTabAsync) or their shell exits.
+
+    /// <summary>
+    /// Keep the "Terminal session running" notification true: start the keep-alive service while
+    /// any tab has a running shell, stop it (and its notification) when none has. Before this the
+    /// notification stayed after the last shell had ended (Astra/Codex review 2026-12-11).
+    /// </summary>
+    private void UpdateKeepAlive()
     {
-        base.OnDisappearing();
-        foreach (var session in _sessions)
+#if ANDROID
+        try
         {
-            session.Pty.Stop();
-            if (session.Pty is IDisposable d) d.Dispose();
+            var context = Platform.CurrentActivity ?? global::Android.App.Application.Context;
+            if (_sessions.Any(s => !s.Closed && s.Pty.IsRunning))
+                SmartTerminal.Platforms.Android.Services.TerminalForegroundService.Start(context);
+            else
+            {
+                SmartTerminal.Platforms.Android.Services.TerminalForegroundService.Stop(context);
+                SmartTerminal.Platforms.Android.Services.JobWakeLock.ReleaseAll(); // no shell, no job
+            }
         }
-        _sessions.Clear();
+        catch (Exception ex)
+        {
+            global::Android.Util.Log.Error("SmartTerminal", $"keep-alive update failed: {ex.Message}");
+        }
+#endif
+    }
+
+    /// <summary>Free bytes on the volume holding the app's files, or null if it cannot be read.</summary>
+    private static long? FreeSpaceBytes()
+    {
+        try
+        {
+#if ANDROID
+            var stat = new global::Android.OS.StatFs(FileSystem.AppDataDirectory);
+            return stat.AvailableBytes;
+#else
+            return new DriveInfo(Path.GetPathRoot(FileSystem.AppDataDirectory)!).AvailableFreeSpace;
+#endif
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"SmartTerminal: free space not readable: {ex.Message}");
+            return null;   // unknown is NOT "plenty": the warning stays as it was
+        }
+    }
+
+    private static bool SpaceIsLow(out long free)
+    {
+        free = FreeSpaceBytes() ?? long.MaxValue;
+        return free < LowSpaceBytes;
+    }
+
+    private static string FormatGb(long bytes) =>
+        bytes >= 1024L * 1024 * 1024 ? $"{bytes / (1024.0 * 1024 * 1024):0.0} GB" : $"{bytes / (1024 * 1024)} MB";
+
+    private void UpdateSpaceWarning()
+    {
+        var free = FreeSpaceBytes();
+        if (free is not long f) return;          // unreadable: leave the warning as it was
+        if (f >= LowSpaceBytes) { _spaceWarning.IsVisible = false; return; }
+        bool critical = f < CriticalSpaceBytes;
+        _spaceWarning.Text = $"⚠ {FormatGb(f)} free";
+        _spaceWarning.TextColor = critical ? Color.FromArgb("#ff5555") : Color.FromArgb("#ffb000");
+        _spaceWarning.IsVisible = true;
     }
 }

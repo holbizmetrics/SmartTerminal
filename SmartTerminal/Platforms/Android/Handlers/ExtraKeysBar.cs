@@ -109,6 +109,10 @@ internal class ExtraKeysBar : HorizontalScrollView
         AddRepeatingKey("\u2193", "\x1b[B"); // Down arrow  (hold to repeat)
         AddRepeatingKey("\u2190", "\x1b[D"); // Left arrow  (hold to repeat)
         AddRepeatingKey("\u2192", "\x1b[C"); // Right arrow (hold to repeat)
+        // Enter (wishlist P9, operator 2026-12-05): sends "\r", exactly what the keyboard's own
+        // Enter sends (SmartTerminalHandler: Keycode.Enter -> onInput("\r")). Placed with the
+        // daily keys so it is visible without scrolling.
+        AddKey("\u23ce", "\r");
         _ctrlButton = AddModifierKey("CTR");
         _altButton = AddModifierKey("ALT");
         AddPasteKey();

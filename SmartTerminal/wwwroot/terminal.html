@@ -518,10 +518,29 @@
         function termGetBuffer() {
             if (!term) return "";
             const buf = term.buffer.active;
+            return termRowsToText(buf, 0, buf.length);
+        }
+
+        /**
+         * Rows [start, end) of an xterm buffer as text, one LOGICAL line per line.
+         * A row with isWrapped=true continues the row before it (the terminal broke a
+         * long line at the screen edge), so it is joined without a line break; reading
+         * each row as its own line split wrapped URLs in two (Astra/Codex review
+         * 2026-12-11). The row before a continuation is read untrimmed, so a space
+         * that fell exactly at the wrap point survives.
+         */
+        function termRowsToText(buf, start, end) {
             const lines = [];
-            for (let i = 0; i < buf.length; i++) {
+            for (let i = start; i < end && i < buf.length; i++) {
                 const line = buf.getLine(i);
-                lines.push(line ? line.translateToString(true) : "");
+                const next = (i + 1 < end && i + 1 < buf.length) ? buf.getLine(i + 1) : null;
+                const continues = !!(next && next.isWrapped);
+                const text = line ? line.translateToString(!continues) : "";
+                if (line && line.isWrapped && i > start && lines.length) {
+                    lines[lines.length - 1] += text;
+                } else {
+                    lines.push(text);
+                }
             }
             while (lines.length && lines[lines.length - 1] === "") lines.pop();
             return lines.join("\n");
@@ -534,13 +553,7 @@
             if (!term) return "";
             const buf = term.buffer.active;
             const start = buf.viewportY;
-            const lines = [];
-            for (let i = start; i < start + term.rows && i < buf.length; i++) {
-                const line = buf.getLine(i);
-                lines.push(line ? line.translateToString(true) : "");
-            }
-            while (lines.length && lines[lines.length - 1] === "") lines.pop();
-            return lines.join("\n");
+            return termRowsToText(buf, start, start + term.rows);
         }
 
         /**
@@ -605,6 +618,15 @@
             // Register OSC 1337 handler for LaTeX and Markdown
             term.parser.registerOscHandler(1337, function(data) {
                 return handleOsc1337(data);
+            });
+
+            // OSC 1339: a shell program asks the APP to do something only the app can (st-storage
+            // prints "\e]1339;storage\a" to have Android ask for file access; st-update prints
+            // "install" to open Android's installer on files/updates/SmartTerminal.apk). Only names
+            // on this list pass; Android shows its own dialog either way, so the user decides.
+            term.parser.registerOscHandler(1339, function(data) {
+                if (data === 'storage' || data === 'install' || data === 'wake-on' || data === 'wake-off') sendToCSharp('appaction', data);
+                return true;
             });
 
             // Click-to-copy on rich overlays

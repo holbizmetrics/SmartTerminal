@@ -1,0 +1,11 @@
+#!/system/bin/sh
+# st-askpass: git's core.askPass program, set up by st-git-token. Git starts it directly with a
+# prompt ("Username for 'https://github.com': " or "Password for ..."); it answers from the token
+# file named in the repo's smartterminal.tokenfile (default ~/.gh-token).
+FILE=$(git config --get smartterminal.tokenfile 2>/dev/null)
+[ -n "$FILE" ] || FILE="$HOME/.gh-token"
+case "$1" in
+  Username*) echo "x-access-token" ;;
+  Password*) tr -d '\r\n' < "$FILE"; echo ;;
+  *)         echo "st-askpass: unexpected prompt" >&2; exit 1 ;;
+esac

@@ -1,0 +1,35 @@
+#!/system/bin/sh
+# stsettings: SmartTerminal's optional features, off by default (operator, 2026-12-04: "this
+# should be switchable, so if someone wants to use AI and/or PCLA support, then the P items make
+# sense"). A switch is a file in files/settings/: present = on. The settings page with tick boxes
+# planned for the app will flip the same files.
+#
+#   stsettings            show every switch and what it does
+#   stsettings ai on      AI support: each Claude session gets its own bus name
+#   stsettings ai off
+#   stsettings autocorrect off   the keyboard gets no suggestions/autocorrect in the terminal
+#   stsettings autocorrect on    back to normal (default)
+#
+# Only switches that change something exist. PCLA support gets one once a PCLA-only feature is
+# built (phone wishlist P4/P5); PCLA already recognises the phone by itself (PCLA 1be9417e).
+S=/data/data/com.holger.smartterminal/files/settings
+mkdir -p "$S"
+
+state() { if [ -e "$S/$1" ]; then echo on; else echo off; fi; }
+
+show() {
+  echo "ai    $(state ai-support)   AI support: \`claude\` and \`claude-new\` set BUS_ID=phone-<launcher>-<4 hex>"
+  echo "                 when none is set, so two sessions never share a bus name (wishlist P2)."
+  [ -e "$S/no-autocorrect" ] && ac=off || ac=on
+  echo "autocorrect $ac   'off' = no suggestions or autocorrect in the terminal (wishlist P17). Costs swipe"
+  echo "                 typing on many keyboards. Takes effect the next time the keyboard opens."
+}
+
+case "$1 $2" in
+  " ")      show ;;
+  "ai on")  : > "$S/ai-support" && echo "ai: on  (takes effect for Claude sessions started from now on)" ;;
+  "ai off") rm -f "$S/ai-support" && echo "ai: off (takes effect for Claude sessions started from now on)" ;;
+  "autocorrect off") : > "$S/no-autocorrect" && echo "autocorrect: off (close and reopen the keyboard)" ;;
+  "autocorrect on")  rm -f "$S/no-autocorrect" && echo "autocorrect: on (close and reopen the keyboard)" ;;
+  *)        echo "usage: stsettings [ai on|off] [autocorrect on|off]" >&2; show >&2; exit 2 ;;
+esac

@@ -78,7 +78,10 @@ it in a second terminal tab with `cat > ~/.gh-token`.
   `node ~/tcat.js <file>` (.svg .png .jpg .mmd .mp3) or
   `node ~/tcat.js --type mermaid < diagram.mmd`.
 - **The bus** (other Claude sessions on the user's machines):
-  `node ~/bus.cjs whoami | recv <room> [n] | send <room> <to> <text>`.
+  `node ~/bus.cjs whoami | unread [room] | recv <room> [n] | send <room> <to> <text>`.
+  `unread` shows what is new for your bus name since your last look (first look: the last
+  24 h). `send` retries by itself and ends with exactly `SENT <id> (on origin)` or
+  `NOT SENT: <reason>`; NOT SENT means it is not on the bus and will not arrive later.
   Needs a bus token in `~/.bus-token`. Always set a unique identity
   (`BUS_ID=phone-claude-new-<4 hex>`), never plain `phone-claude`: earlier
   sessions used it and replies can reach the wrong one. If `~/securedchat-bus`

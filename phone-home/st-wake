@@ -1,0 +1,21 @@
+#!/system/bin/sh
+# st-wake: keep the phone's CPU awake while ONE command runs (wishlist P14).
+#
+#   st-wake python3 search.py --budget 120
+#
+# Asks the app (escape sequence OSC 1339 "wake-on") for a partial wake lock: the CPU keeps
+# running with the screen off. Released when the command ends, when you stop it (Ctrl+C), when
+# the last terminal shell ends, and after 6 hours at the latest, so a forgotten lock cannot drain
+# the battery. Exit status = the command's.
+# Why: on 2026-12-11 a job ran at a tenth of its normal speed; the cause is unknown (Doze or CPU
+# throttling is a guess), so this is a likely fix, not a proven one.
+[ $# -gt 0 ] || { echo "usage: st-wake <command> [args...]" >&2; exit 2; }
+released=0
+release() { [ "$released" = 1 ] || { printf '\033]1339;wake-off\007'; released=1; }; }
+trap 'release; exit 130' INT
+trap 'release; exit 143' TERM
+printf '\033]1339;wake-on\007'
+"$@"
+rc=$?
+release
+exit $rc

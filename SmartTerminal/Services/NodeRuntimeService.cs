@@ -184,6 +184,9 @@ public static class NodeRuntimeService
                 // OPENSSL_CONF at an always-readable empty config so OpenSSL uses built-in
                 // defaults; Node's CA trust store is compiled in, so TLS is unaffected.
                 ["OPENSSL_CONF"] = "/dev/null",
+                // Which build this is, for `stinfo`: version + the git commit it was built from
+                // (the SDK appends the commit to the informational version).
+                ["ST_APP_VERSION"] = AppBuildVersion(),
             };
             if (bashPresent)
                 env["SHELL"] = bashBin;
@@ -226,6 +229,7 @@ public static class NodeRuntimeService
             if (InstallPython(filesDir, binDir))
                 ToolSelfTest("python", Path.Combine(binDir, "python3"),
                     "-c \"import sys, ssl, json, subprocess, hashlib; print(sys.version.split()[0])\"");
+            SetupClaudeNative(filesDir, binDir, nativeDir);
         }
         catch (Exception ex)
         {
@@ -292,6 +296,49 @@ public static class NodeRuntimeService
         catch (Exception ex)
         {
             Android.Util.Log.Error(Tag, $"phone-home: stpkg launcher not written: {ex.Message}");
+        }
+
+        // stsettings: the optional-feature switches (owned by the app, so rewritten every start).
+        try
+        {
+            CopyAsset("phone-home/stsettings", Path.Combine(binDir, "stsettings"), 0x1ED); // 0755
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Error(Tag, $"phone-home: stsettings not installed: {ex.Message}");
+        }
+
+        // stinfo: one-look status (versions, running Claudes, free space, bus). Owned by the app.
+        try
+        {
+            CopyAsset("phone-home/stinfo", Path.Combine(binDir, "stinfo"), 0x1ED); // 0755
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Error(Tag, $"phone-home: stinfo not installed: {ex.Message}");
+        }
+
+        // st-storage: asks the app (OSC 1339) for file access, then links ~/storage. Owned by the app.
+        try
+        {
+            CopyAsset("phone-home/st-storage", Path.Combine(binDir, "st-storage"), 0x1ED); // 0755
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Error(Tag, $"phone-home: st-storage not installed: {ex.Message}");
+        }
+
+        // st-git-token + st-askpass: a repo's GitHub token out of .git/config into a mode-600 file.
+        foreach (var script in new[] { "st-git-token", "st-askpass", "st-update", "st-gap-hook", "st-wake" })
+        {
+            try
+            {
+                CopyAsset($"phone-home/{script}", Path.Combine(binDir, script), 0x1ED); // 0755
+            }
+            catch (Exception ex)
+            {
+                Android.Util.Log.Error(Tag, $"phone-home: {script} not installed: {ex.Message}");
+            }
         }
 
         Android.Util.Log.Info(Tag, $"phone-home: files={names.Length} copied={copied} kept={kept} not_bundled={notBundled}");
@@ -378,6 +425,106 @@ public static class NodeRuntimeService
         }
     }
 
+    /// <summary>
+    /// CURRENT Claude Code (Anthropic's linux-arm64 build, glibc) -- TRIAL, proven by hand on the
+    /// S10 2026-12-03 (README "Current Claude Code"). The ~400 MB binary is never bundled; the app
+    /// only prepares what it needs and puts two commands on PATH:
+    ///   claude-update  downloads a release, refuses it unless its sha256 matches Anthropic's
+    ///                  manifest, repoints its loader at our glibc, start-tests it, switches over;
+    ///   claude-new     starts the installed version.
+    /// Prepared here: Termux's glibc (libc.so.6 patched to read files/resolv.conf etc.), the DNS
+    /// preload, and resolv.conf/hosts/nsswitch.conf -- the last three only if MISSING, because a
+    /// session may have edited them.
+    /// </summary>
+    private static void SetupClaudeNative(string filesDir, string binDir, string nativeDir)
+    {
+        try
+        {
+            if (!File.Exists(Path.Combine(nativeDir, "libpatchelf.so")))
+            {
+                Android.Util.Log.Info(Tag, "claude-native: not bundled (run Native/claude-glibc/fetch-claude-glibc.sh before building)");
+                return;
+            }
+            string root = Path.Combine(filesDir, "claude-native");
+            string libDir = Path.Combine(root, "lib");
+            Directory.CreateDirectory(libDir);
+
+            // Change together with fetch-claude-glibc.sh when glibc moves.
+            const string GlibcBuild = "termux-glibc-2.44 etc-path->files/";
+            string[] libs = { "ld-linux-aarch64.so.1", "libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1" };
+            string marker = Path.Combine(libDir, "build.txt");
+            bool current = File.Exists(marker) && File.ReadAllText(marker) == GlibcBuild
+                           && libs.All(lib => File.Exists(Path.Combine(libDir, lib)));
+            int unpacked = 0;
+            if (!current)
+            {
+                foreach (var lib in libs)
+                {
+                    using var asset = OpenAssetOrNull("claude-glibc/" + lib);
+                    if (asset == null)
+                    {
+                        Android.Util.Log.Error(Tag, $"claude-native: {lib} not bundled -- claude-new cannot start");
+                        return;
+                    }
+                    string target = Path.Combine(libDir, lib);
+                    using (var output = File.Create(target + ".tmp"))
+                        asset.CopyTo(output);
+                    File.Move(target + ".tmp", target, overwrite: true);
+                    unpacked++;
+                }
+                File.WriteAllText(marker, GlibcBuild);
+            }
+            // The loader is started as a program; the libraries only need to be readable.
+            Android.Systems.Os.Chmod(Path.Combine(libDir, "ld-linux-aarch64.so.1"), 0x1ED); // 0755
+
+            CopyAsset("claude-glibc/setdns.js", Path.Combine(root, "setdns.js"), 0x1A4); // 0644
+            var networkFiles = new (string name, string text)[]
+            {
+                ("resolv.conf", "nameserver 8.8.8.8\nnameserver 1.1.1.1\n"),
+                ("hosts", "127.0.0.1 localhost\n::1 localhost ip6-localhost\n"),
+                ("nsswitch.conf", "hosts: files dns\n"),
+            };
+            int written = 0;
+            foreach (var (name, text) in networkFiles)
+            {
+                string path = Path.Combine(filesDir, name);
+                if (File.Exists(path)) continue;
+                File.WriteAllText(path, text);
+                written++;
+            }
+
+            foreach (var command in new[] { "claude-update", "claude-new" })
+                CopyAsset("claude-glibc/" + command, Path.Combine(binDir, command), 0x1ED);
+
+            string installed = "none";
+            try
+            {
+                string link = Path.Combine(root, "current");
+                if (File.Exists(link))
+                    installed = Path.GetFileName(new FileInfo(link).LinkTarget ?? "?");
+            }
+            catch (Exception) { installed = "unreadable"; }
+            Android.Util.Log.Info(Tag, $"claude-native: glibc {(current ? "kept" : $"unpacked={unpacked}")} " +
+                $"network-files-written={written} installed={installed}");
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Error(Tag, $"claude-native: setup failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>Copies an asset to a file (line endings forced to LF for scripts) and sets its mode.</summary>
+    private static void CopyAsset(string logicalName, string target, int mode)
+    {
+        using var asset = OpenAssetOrNull(logicalName)
+            ?? throw new FileNotFoundException("asset not bundled: " + logicalName);
+        using var reader = new StreamReader(asset);
+        string text = reader.ReadToEnd().Replace("\r\n", "\n");
+        if (!File.Exists(target) || File.ReadAllText(target) != text)
+            File.WriteAllText(target, text);
+        Android.Systems.Os.Chmod(target, mode);
+    }
+
     private static Stream? OpenAssetOrNull(string logicalName)
     {
         try
@@ -423,7 +570,9 @@ public static class NodeRuntimeService
         // pure-JS release; an auto-update would swap in the native musl binary, which
         // cannot resolve DNS on Android (no /etc/resolv.conf) — the updater must never run.
         // claude = node cli.js on the bionic runtime.
-        string rcBody = $"cd \"$HOME\"\nalias claude='USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 {browserEnv}{nodePath} {cliJs}'\n";
+        // No `claude` alias any more (2026-12-06): an alias wins over PATH in an interactive mksh,
+        // so the launcher below -- which also sets the per-session BUS_ID -- never ran in a tab.
+        string rcBody = "cd \"$HOME\"\n";
         if (!File.Exists(rc) || File.ReadAllText(rc) != rcBody)
             File.WriteAllText(rc, rcBody);
         Android.Systems.Os.Setenv("ENV", rc, true);
@@ -435,7 +584,13 @@ public static class NodeRuntimeService
         try
         {
             string launcher = Path.Combine(filesDir, "bin", "claude");
+            // AI support (`stsettings ai on`, file files/settings/ai-support): its own bus name
+            // per session, so two sessions never share one (phone wishlist P2).
+            string settings = Path.Combine(filesDir, "settings");
             string launcherBody = "#!/system/bin/sh\n" +
+                $"if [ -z \"$BUS_ID\" ] && [ -e {settings}/ai-support ]; then\n" +
+                "  BUS_ID=\"phone-claude-$(od -An -N2 -tx1 /dev/urandom | tr -d ' \\n')\"; export BUS_ID\n" +
+                "fi\n" +
                 $"USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 {browserEnv}exec {nodePath} {cliJs} \"$@\"\n";
             if (!File.Exists(launcher) || File.ReadAllText(launcher) != launcherBody)
                 File.WriteAllText(launcher, launcherBody);
@@ -748,4 +903,18 @@ public static class NodeRuntimeService
         }
     }
 #endif
+
+    /// <summary>"1.0 (a42fe72)": display version + short commit of the build, or what is known.</summary>
+    internal static string AppBuildVersion()
+    {
+        string display = AppInfo.Current.VersionString;
+        string? info = typeof(NodeRuntimeService).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion;
+        int plus = info?.IndexOf('+') ?? -1;
+        if (info is null || plus < 0) return $"{display} (commit unknown)";
+        string commit = info[(plus + 1)..];
+        return $"{display} ({(commit.Length > 7 ? commit[..7] : commit)})";
+    }
 }
