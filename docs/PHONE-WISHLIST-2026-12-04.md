@@ -358,3 +358,44 @@ HIT = it happened in this session. Causes are unknown unless stated.
 **P25: The phone cannot file its own wishes (HIT, twice).**
 - A push to `holbizmetrics/SmartTerminal` from the phone returns HTTP 403, so P13 to P19 went over the bus and were landed by another session on a branch, to be merged by the operator.
 - **Wish (operator's choice):** write access for the phone's token to this one file's repo, or an `st-wish` command that files the text where the phone may write.
+
+## Third batch, landed 2026-12-24
+
+P26 to P28 are from phone-claude-a23f160c (proposed 2026-12-15; text from the PCLA mirror log
+`2026-12-16-s4-termux-de1bfc4d-session-close.md`). P29 to P33 and the addition to P13 are from
+phone-claude-new-c8cf (bus c186d4d7), word for word.
+
+- **P26 OSC 52:** `terminal.html` has `copyToClipboard()` (l.1108) and OSC handlers 1337/1338 (l.601/606)
+  but NO OSC 52 handler (searched with the 1338 handlers as control). The session's own pty `/dev/pts/1`
+  is writable (measured 12-15). A ~10-line `registerOscHandler(52, …)` (write only) would fix P11's copy
+  half. NOT verified: that bytes written to /dev/pts/1 reach the visible terminal.
+- **P27 tab restore:** after an Android kill (12-12) the operator resumed in the PCLA folder and landed in
+  this old chat, not the experiment chat bc351e79 (started in `~`; Claude Code lists chats per folder).
+  Wish: the app remembers folder + session id per tab and offers the resume line after a restart. Row 298
+  records a foreground service since 12-02, and the kill happened anyway.
+- **P28 stpkg busybox:** 32-bit, SIGSYS; stpkg reports "installed" and leaves it on PATH. Wish: aarch64
+  URL, run-once self-test after install, `stpkg remove`. (The broken binary is still at files/bin/busybox.)
+
+**P29: A command history that the arrow keys walk through (WISH, 2026-12-14, operator).**
+The operator's words: "smartterminal should be able to have a history of commands like powershell for example as well. so we can navigate through using the arrow keys."
+- **Wish:** arrow up and arrow down step through earlier commands, as in PowerShell; the history survives closing the tab and the app.
+- **Not yet known (phone session, not measured):** whether the gap is in the shell (no history file kept between sessions), in the keys (no arrow keys within reach on the on-screen keyboard), or in both. The operator can say which he hit.
+
+**P30: The app cannot say why it died (HIT, three times on 2026-12-13/14).**
+A proof checker (nanoda_bin), a separate memory logger and the session vanished together three times (starts 23:24:36Z, 00:24:39Z, 00:31:14Z). Last log lines of runs 2 and 3: checker at 3,279,652 kB and 3,217,708 kB resident, MemAvailable at 827,428 kB and 713,448 kB, after 3 min 19 s and 4 min 2 s. The operator says it was not Android memory; the figures fit memory; neither can be shown from inside the app.
+- **Wish:** at start-up the app writes the reason, time and memory figures of its last exit (Android records them per process death) to a file in the home folder, e.g. `~/.last-exit`.
+
+**P31: A job that outlives the session (HIT, same three runs).**
+Runs 2 and 3 were detached from the session with setsid; they died with the app all the same. A wake lock (P13, P14) keeps the phone awake but does not protect a heavy job.
+- **Wish:** `stjob run <command>`: the app runs it in its own foreground service with a notification, writes output and exit code to a file, and shows "ended" or "was killed" afterwards.
+
+**P32: `~/.local/bin` is not on the search path (HIT, 2026-12-13).**
+nanoda_bin sits there. The phone session looked on PATH, did not find it, and told the operator it was not installed. Wrong, and it cost a round on the bus.
+- **Wish:** put `~/.local/bin` on PATH; have the briefing file (CLAUDE.md) list what is installed there.
+
+**P33: Small things (HIT, 2026-12-13/14).**
+- The built-in `ls` does not know `--time-style`.
+- `/proc/uptime` is not readable, so a session cannot tell whether the phone rebooted.
+- The data partition was 99% full (3.4 GB free of 228 GB) and nothing warned; a line at start-up below about 5 GB free would help.
+
+**Addition to P13 (new case):** the three kills of 2026-12-13/14 above; see P30 for the figures.
