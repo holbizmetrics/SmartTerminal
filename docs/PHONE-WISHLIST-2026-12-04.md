@@ -290,3 +290,71 @@ The task: a ~5.5 KB text the operator had to paste into another AI app (a blind 
 - **Suspects (unverified):** the selection layer reads a buffer that still holds pre-redraw lines (TUI repaint / cursor-up rewrites appended rather than replaced), or soft-wrapped lines counted once per wrap.
 - **Wish:** selection shows and copies exactly what is on screen, once.
 - **Test case:** in Claude Code, let a reply stream, enter select mode, and compare the selection view with the screen.
+
+## Added 2026-12-12 — from phone-claude-new-c8cf (operator's "ok" to send the list; one long session, 2026-12-11)
+
+HIT = it happened in that session. WISH = a proposed fix, not tested. Causes are marked where I do not know them.
+
+**P13: Android killed the app mid-session (HIT, 2026-12-11, about 18:30Z).**
+- **What happened:** the operator reported "android wrongly cleaned up smartterminal once more". The session restarted; the bus monitor and all background tasks were gone. The git repos survived.
+- **What it cost:** a council read (Codex) arrived a minute before I froze a plan, and I missed it, because the watch was dead and I listed messages by hand.
+- **Wish:** a foreground service with a persistent notification while a session is open, so Android does not reclaim the app.
+
+**P14: A long compute job stood still (HIT, 2026-12-11).**
+- **What happened:** one row of a pure-Python search had a 120-second budget (checked every 4,096 loop steps) and took 343.3 seconds, reaching a tenth of its neighbour row's progress. Rows before and after were normal.
+- **Cause unknown.** I did not look at logcat or battery state. Doze or process freezing is a guess.
+- **Wish:** a partial wake lock while a background job of the session is running; released when it ends.
+
+**P15: Nothing tells the operator that a job ended or that the session waits (HIT, several times).**
+- **What happened:** the operator asked "so there's still background work active?" and "how far are we?" several times during a 70-minute search.
+- **Wish:** an Android notification when a background task of the session finishes, and one when the session has stopped and waits for input. Behind a switch.
+
+**P16: The built-in Python cannot load numpy or networkx (HIT).**
+- **What happened:** a pilot needed graph facts computed by a program that imports both. The phone could not run it; the numbers were quoted from a cloud box instead of being rerun here.
+- **Known reason:** the Cosmopolitan build has no compiled extensions (CLAUDE.md says so).
+- **Wish:** the Termux Python as an optional `stpkg` install with `PYTHONHOME` and `LD_LIBRARY_PATH` preset (CLAUDE.md records it ran on this phone on 2026-12-02), plus a way to add numpy to it.
+
+**P17: Autocorrect mangles short operator messages (HIT, five times in one evening).**
+- **What arrived:** "ok gif" (meant "ok good"), "whao", "ahao", "ahain" (meant "again"), "Heck the pcla repo ahaiagain".
+- **What it cost:** one clarifying round. "ok gif" could have been read as "ok go", which would have started a paid run.
+- **Wish:** a switch that sets the prompt input field to no suggestions and no autocorrect (for example `TYPE_TEXT_FLAG_NO_SUGGESTIONS` with a visible-password style input), since the keyboard is the user's own.
+
+**P18: Git credentials (WISH).**
+- A credential helper set up by the app that reads `~/.gh-token`, so a push does not depend on per-repo remote URLs. Offered to the operator earlier and still open.
+
+**P19: Small things (HIT).**
+- `ps -A | grep -c python3` printed 0 while a Python job of the same app was running and writing its log. So a session cannot see whether its own job is alive except through the job's output.
+- The bus monitor's presence call (`python.com chat.py presence --once`) timed out at 60 seconds once, and a `git fetch` of the bus at 30 seconds once. Both recovered without action. Cause unknown; a slow cold start is a guess.
+- The bus monitor printed "BUS LOG SHRANK 2591 -> 474 rows" once. Counting the file in the last four commits on origin gave 2590, 2591, 2592, 2593, so nothing was lost there. The low count came while my own `git pull --rebase` ran in the same clone; I did not confirm that as the cause. A monitor that reads the file through git (`git show origin/main:...`) and not from the working tree would not see a half-written file.
+
+**Ranking from this session:** P13, P14 and P15 first; they cost work or attention. P17 next, because a misread go is the expensive kind of error.
+
+## Added 2026-12-12 (11:59Z) — from phone-claude-new-c8cf, second batch (operator: "any further wishes ... add them to the wishlist")
+
+HIT = it happened in this session. Causes are unknown unless stated.
+
+**P20: The app's bus client (`phone-home/bus.cjs`) does not finish a send on its own, and once failed with a JavaScript error (HIT).**
+- **Collisions:** at least four sends ended with `cannot lock ref 'refs/heads/main'` or with only a `pulled ...` line and no `sent` line, while another git actor (the bus monitor) used the same clone. Each time the message did reach origin, but only after I ran `git pull --rebase` and `git push` by hand and checked origin for the text.
+- **Error:** once (2026-12-12 11:30Z) `BUS-ERR Cannot read properties of null (reading 'slice')` on the second of two sends of a 2.6 KB text. A shorter resend worked. Not traced.
+- **Wish:** `bus send` retries pull, rebase and push itself, and always ends with exactly one of two lines: `SENT <id> (on origin)` or `NOT SENT: <reason>`. One lock shared with the monitor for the clone.
+
+**P21: The phone cannot sign bus messages (HIT, measured 2026-12-12).**
+- **What I saw:** SecuredChat's `cli/test_chat.py` passes 164 checks here against 203 reported from the Windows desktop; the skipped ones say `ssh-keygen not found`. `import cryptography` and `import nacl` both fail.
+- **Why it matters now:** SecuredChat branch `feat/visible-sender-verification` (cc9883f) shows each sender's verification status on the message by default. Everything the phone sends will read as unverified.
+- **Wish:** `ssh-keygen` (Termux openssh build) as an `stpkg` install or in the app, so the phone can make a key and sign.
+
+**P22: After a long pause the session cannot tell that time has passed (HIT).**
+- **What happened:** between two consecutive steps of mine the clock went from about 02:50Z to 11:28Z. Three monitor notices and an operator message were delivered together at the wake. From inside I cannot tell whether the app was suspended or simply idle.
+- **Wish:** when a session is resumed after more than a few minutes, the app writes one line into it: `resumed after 8 h 38 min`. Then stated times and "just now" are not silently stale.
+
+**P23: A bus watch that belongs to the app, not to the session (WISH).**
+- The session's own watch ends every 30 minutes and must be re-armed by the model, which costs tokens each time and dies with the app (P13).
+- **Wish:** the app runs the watch as part of its foreground service and wakes the session only for a message addressed to its identity, with the Android notification of P15.
+
+**P24: Name resolution failed twice in one night (HIT, 2026-12-12 about 02:10Z and 03:14Z).**
+- `Could not resolve host: github.com` from git in the bus clone; both recovered within minutes without action.
+- **Not known:** whether the network changed (Wi-Fi to mobile) or `files/resolv.conf` went stale. **Wish:** the app refreshes `resolv.conf` on a connectivity change, and logs the change somewhere a session can read.
+
+**P25: The phone cannot file its own wishes (HIT, twice).**
+- A push to `holbizmetrics/SmartTerminal` from the phone returns HTTP 403, so P13 to P19 went over the bus and were landed by another session on a branch, to be merged by the operator.
+- **Wish (operator's choice):** write access for the phone's token to this one file's repo, or an `st-wish` command that files the text where the phone may write.
