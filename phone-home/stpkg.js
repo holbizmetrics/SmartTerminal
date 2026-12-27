@@ -28,7 +28,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
-const { execFileSync } = require('node:child_process');
+const http = require('node:http');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 // ---- prefix + dirs -------------------------------------------------------
 // HOME is <prefix>/home (set by NodeRuntimeService), so prefix = dirname(HOME).
@@ -143,7 +144,10 @@ function die(msg) { log('ERROR: ' + msg); process.exit(1); }
 function download(url, redirectsLeft = 6) {
   return new Promise((resolve, reject) => {
     if (redirectsLeft < 0) return reject(new Error('too many redirects'));
-    const req = https.get(url, {
+    // http only for a test server on this machine; everything real is https, redirects included.
+    const isLocalTest = /^http:\/\/127\.0\.0\.1:/.test(url);
+    if (!isLocalTest && !url.startsWith('https://')) return reject(new Error('refusing a non-https address: ' + url));
+    const req = (isLocalTest ? http : https).get(url, {
       headers: { 'User-Agent': 'stpkg/0.1', 'Accept': '*/*' },
     }, (res) => {
       const { statusCode, headers } = res;
@@ -171,7 +175,7 @@ function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('he
 // ---- install -------------------------------------------------------------
 async function install(name) {
   const entry = REGISTRY[name];
-  if (!entry) die(`unknown package '${name}'. Try: stpkg list`);
+  if (!entry) die(`'${name}' is not in the short list (stpkg list). From Termux: stpkg termux ${name}`);
   fs.mkdirSync(BIN, { recursive: true });
   fs.mkdirSync(OPT, { recursive: true });
 
@@ -216,6 +220,14 @@ async function install(name) {
   } else {
     die(`unknown kind '${entry.kind}' for ${name}`);
   }
+  // P28: a binary Android refuses must not stay on PATH and be called installed.
+  const first = entry.bins[0];
+  const probe = spawnSync(path.join(BIN, first), ['--version'], { encoding: 'utf8', timeout: 20000, input: '' });
+  const refused = probe.signal ? `killed by ${probe.signal}` : probe.error ? probe.error.message : null;
+  if (refused) {
+    for (const b of entry.bins) fs.rmSync(path.join(BIN, b), { force: true });
+    die(`${name} does not run here: ${first} ${refused}. Taken off PATH again (the file is in ${pkgDir}).`);
+  }
   log(`installed ${name}: ${entry.bins.map((b) => path.join(BIN, b)).join(', ')}`);
   log(`run a NEW shell tab (or 'hash -r') so PATH picks up ${BIN}`);
 }
@@ -237,25 +249,57 @@ function findFile(dir, name) {
   return null;
 }
 
+// Only what stpkg installed: links in bin that lead into opt/<name>, and that folder.
+function removeListed(name) {
+  const dir = path.join(OPT, name);
+  if (!REGISTRY[name] || !fs.existsSync(dir)) return false;
+  for (const b of REGISTRY[name].bins) {
+    const link = path.join(BIN, b);
+    const stat = fs.lstatSync(link, { throwIfNoEntry: false });
+    if (stat && stat.isSymbolicLink() && path.resolve(BIN, fs.readlinkSync(link)).startsWith(dir + path.sep)) fs.unlinkSync(link);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  log(`removed ${name}`);
+  return true;
+}
+
 // ---- cli -----------------------------------------------------------------
 function usage() {
-  console.log(`stpkg 0.1 — SmartTerminal package manager
-  stpkg install <name>   download + install a package
-  stpkg list             show the registry
+  console.log(`stpkg 0.2 — SmartTerminal package manager
+  stpkg install <name>   install a program from the short list
+  stpkg termux <name>    install a Termux package and everything it needs
+  stpkg plan <name>      only say what 'stpkg termux <name>' would download
+  stpkg remove <name>    remove it again, with what only it needed
+  stpkg list             the short list, and what is installed from Termux
   stpkg help             this text
 prefix: ${PREFIX}`);
 }
 
 async function main() {
   const [cmd, arg] = process.argv.slice(2);
+  const termux = require('./stpkg-termux.js').create({ PREFIX, BIN, OPT, TMP, log, download });
   switch (cmd) {
     case 'install':
       if (!arg) die('usage: stpkg install <name>');
       await install(arg);
       break;
+    case 'termux':
+      if (!arg) die('usage: stpkg termux <name>');
+      if (!await termux.install(arg)) process.exitCode = 1;
+      break;
+    case 'plan':
+      if (!arg) die('usage: stpkg plan <name>');
+      await termux.plan(arg);
+      break;
+    case 'remove':
+      if (!arg) die('usage: stpkg remove <name>');
+      if (!termux.remove(arg) && !removeListed(arg)) die(`'${arg}' is not installed by stpkg`);
+      break;
     case 'list':
       for (const [n, e] of Object.entries(REGISTRY))
         console.log(`  ${n.padEnd(10)} ${e.kind.padEnd(7)} ${e.url}`);
+      for (const e of termux.installed().filter((x) => x.requested))
+        console.log(`  ${e.name.padEnd(10)} termux  ${e.version} (installed)`);
       break;
     case 'help': case undefined: usage(); break;
     default: die(`unknown command '${cmd}'. Try: stpkg help`);

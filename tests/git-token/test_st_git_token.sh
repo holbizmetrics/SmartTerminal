@@ -5,11 +5,11 @@
 #   bash tests/git-token/test_st_git_token.sh
 # Cases (drops 2026-12-14): OK only after the check; a token left in another entry -> PARTLY DONE,
 # exit 1, no OK line; a failed check restores core.askPass to its EARLIER value and never touches a
-# same-named token file of another repo. Each has a control: the OLD script (git HEAD) must fail it.
+# same-named token file of another repo. Each has a control: the OLD script (commit 29d85f8, before the fix) must fail it.
 ROOT=$(pwd)
 NEW="$ROOT/phone-home/st-git-token"
 W=$(mktemp -d)
-git show HEAD:phone-home/st-git-token > "$W/old-st-git-token"
+git show 29d85f8:phone-home/st-git-token > "$W/old-st-git-token"
 OLD="$W/old-st-git-token"
 TOK="testtoken0123456789abcdef"
 pass=0; fail=0

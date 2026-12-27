@@ -84,6 +84,7 @@
     <MauiAsset Include="..\phone-home\bus.cjs" LogicalName="phone-home/bus.cjs" />
     <MauiAsset Include="..\phone-home\bus-http.cjs" LogicalName="phone-home/bus-http.cjs" />
     <MauiAsset Include="..\phone-home\stpkg.js" LogicalName="phone-home/stpkg.js" />
+    <MauiAsset Include="..\phone-home\stpkg-termux.js" LogicalName="phone-home/stpkg-termux.js" />
     <MauiAsset Include="..\phone-home\tcat.js" LogicalName="phone-home/tcat.js" />
     <MauiAsset Include="..\phone-home\stsettings" LogicalName="phone-home/stsettings" />
     <MauiAsset Include="..\phone-home\stinfo" LogicalName="phone-home/stinfo" />

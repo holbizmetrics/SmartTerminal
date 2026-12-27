@@ -2,7 +2,7 @@
 // live bus. Run from the repo root:  node tests/bus/test_bus_send.js
 // Cases: plain send; a race (another sender pushes between our fetch and our push); carrying a
 // message an earlier failed send left in the clone; an unreachable server (must say NOT SENT);
-// unread with cursor. Control: the OLD bus.cjs (git HEAD) must FAIL the race case, which shows
+// unread with cursor. Control: the OLD bus.cjs (commit 29d85f8, before the fixes) must FAIL the race case, which shows
 // this test can come back negative.
 'use strict';
 const http = require('node:http');
@@ -88,7 +88,7 @@ server.listen(0, '127.0.0.1', async () => {
   const NEW = path.join(REPO, 'phone-home', 'bus.cjs');
   // The old version, next to copies of its two neighbours, so it loads the same libraries.
   const oldDir = path.join(W, 'oldbus'); fs.mkdirSync(oldDir);
-  fs.writeFileSync(path.join(oldDir, 'bus.cjs'), sh(['show', 'HEAD:phone-home/bus.cjs'], REPO));
+  fs.writeFileSync(path.join(oldDir, 'bus.cjs'), sh(['show', '29d85f8:phone-home/bus.cjs'], REPO));
   for (const f of ['isogit.umd.js', 'bus-http.cjs']) fs.copyFileSync(path.join(REPO, 'phone-home', f), path.join(oldDir, f));
   const OLD = path.join(oldDir, 'bus.cjs');
 

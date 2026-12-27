@@ -751,11 +751,11 @@
                                     if (!ALLOWED_ATTRS.has(attr.name.toLowerCase())) {
                                         node.removeAttribute(attr.name);
                                     } else if (attr.name === 'href' || attr.name === 'src') {
-                                        var val = attr.value.trim().toLowerCase().replace(/[\x00-\x1f]/g, '');
-                                        if (!val.startsWith('https://') && !val.startsWith('http://') &&
-                                            !val.startsWith('data:image/') && !val.startsWith('#')) {
-                                            node.removeAttribute(attr.name);
-                                        }
+                                        // A link (href) may point at the web: it opens only when tapped. An image
+                                        // source (src) may NOT: the page would fetch it the moment the text is
+                                        // printed, so any program's output could make the app contact a server
+                                        // (persona sweep 2026-12-15, finding 4). src: embedded data:image/ only.
+                                        if (!markdownUrlAllowed(attr.name, attr.value)) node.removeAttribute(attr.name);
                                     }
                                 });
                                 sanitizeNode(node);
@@ -979,6 +979,12 @@
             // HTML that mermaid puts inside <foreignObject> labels
             'div','span','p','br','b','i','strong','em','code','pre'
         ]);
+
+        function markdownUrlAllowed(attrName, value) {
+            var val = String(value).trim().toLowerCase().replace(/[\x00-\x20]/g, '');
+            if (val.startsWith('data:image/') || val.startsWith('#')) return true;
+            return attrName === 'href' && (val.startsWith('https://') || val.startsWith('http://'));
+        }
 
         function parseInertHtml(markup) {
             return new DOMParser().parseFromString(String(markup), 'text/html').body;

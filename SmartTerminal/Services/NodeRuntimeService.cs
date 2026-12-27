@@ -262,7 +262,7 @@ public static class NodeRuntimeService
     /// </summary>
     private static void InstallPhoneHome(string homeDir, string binDir)
     {
-        string[] names = { "CLAUDE.md", "bus.cjs", "bus-http.cjs", "isogit.umd.js", "stpkg.js", "tcat.js" };
+        string[] names = { "CLAUDE.md", "bus.cjs", "bus-http.cjs", "isogit.umd.js", "stpkg.js", "stpkg-termux.js", "tcat.js" };
         int copied = 0, kept = 0, notBundled = 0;
         foreach (var name in names)
         {
