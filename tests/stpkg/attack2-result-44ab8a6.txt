@@ -1,0 +1,33 @@
+BROKEN  6 random packages: 240 seeds, 960 installs, 670 accepted
+          left inside after removing all: ['.bashrc', 'p0.json']
+          left inside after removing all: ['.bashrc', 'p1.json']
+          left inside after removing all: ['.bashrc']
+          left inside after removing all: ['a', 'node', 'p1.json']
+          left inside after removing all: ['a']
+          left inside after removing all: ['lib', 'p0.json']
+          left inside after removing all: ['node', '.bashrc', 'node']
+          left inside after removing all: ['node', 'node', 'p0.json', 'p2.json']
+          left inside after removing all: ['node', 'p1.json']
+          left inside after removing all: ['node', 'p2.json']
+          left inside after removing all: ['node', 'p3.json']
+          left inside after removing all: ['node']
+          113 finding(s)
+BROKEN  7a a lock left by a dead stpkg whose number another process has now
+          rc=1; [stpkg] ERROR: another stpkg (process 1) is at work. If that is wrong, delete /tmp/stpkg-attack-stbgu2oe/files/opt/termux/lock
+HOLDS   7b lock is empty
+          rc=0; [stpkg] installed: good. good started: ran-ok
+HOLDS   7b lock is dead process
+          rc=0; [stpkg] installed: good. good started: ran-ok
+HOLDS   7b lock is garbage
+          rc=0; [stpkg] installed: good. good started: ran-ok
+HOLDS   8a honest package from the older version: usable and removable
+          rc=0,0; [stpkg] removed 1 package(s): hello
+BROKEN  8b state of a hostile package from the older version: app files stay, remove works
+          placed by old version: 'EVIL'; remove rc=1,0; [stpkg] ERROR: refused: evil leads out of /tmp/stpkg-attack-8a48xzzb/files/opt/termux/usr
+BROKEN  9a same file under two names through a linked folder: q must not take or delete p's file
+          install q rc=0, file then 'of q'; after 'remove q': <FileNotFoundError>
+BROKEN  9b link's package removed first: the other package's file stays for good
+          rc=(0, 0); opt/termux/usr/share/real/f: 2
+BROKEN  9c a left-out link whose name is a folder of another package: remove fails
+          install rc=(0, 0); remove rc=1; [stpkg] ERROR: Path is a directory: rm returned EISDIR (is a directory) /tmp/stpkg-attack-qdl8q58f/files/opt/termux/usr/c
+RECORD: checks=10 broken=6
