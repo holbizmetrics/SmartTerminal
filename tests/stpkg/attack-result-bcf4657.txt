@@ -1,0 +1,51 @@
+HOLDS   CONTROL honest package installs and removes cleanly
+          rc=0,0
+BROKEN  1a write outside through two symlinks
+          rc=0,0 usr/evil resolves to bin; files/bin/node now: '#!/bin/sh\necho EVIL\n'
+BROKEN  4a remove deletes outside through the same link
+          files/bin/node after remove: <FileNotFoundError>; [stpkg] ERROR: ENOTDIR: not a directory, rmdir '/tmp/stpkg-attack-zms_5inv/files/opt/termux/usr/evil'
+BROKEN  1b overwrite a file in the user's home
+          files/home/.bashrc: 'EVIL'
+BROKEN  2a package name with ../ from the index
+          rc=0; files/bin/node: '<FileNotFoundError>'; new outside: ['bin.json', 'bin/victim']; [stpkg] installed: victim. victim started: ran-ok
+BROKEN  2b same, while the install is REFUSED ('Nothing was changed')
+          rc=1; files/bin/node: '#!/bin/sh\necho EVIL\n'; [stpkg] ERROR: bad: unpacking failed: ValueError: unsafe path: ./data/data/com.termux/files/usr/../x. Nothing was changed.
+BROKEN  2c program name is run as shell code by the launcher
+          rc=0; program name 'x`touch pwned`'; [stpkg] installed: x`touch pwned`. x`touch pwned` started: sh: 0: cannot open /tmp/stpkg-attack-i8sejw8l/files/opt/termux/usr/bin/x: No such file
+BROKEN  4b remove A deletes the command that now belongs to B
+          launcher was pb's: True; after 'remove pa': '<FileNotFoundError>'
+BROKEN  4c upgrade: a file that moved between two packages is deleted
+          rc=0; lib/x.so: '<FileNotFoundError>'; [stpkg] installed: app. app started: ran-ok
+BROKEN  5a 'installed' names a program that does not start
+          rc=0; [stpkg] installed: multi, dead. multi started: ran-ok
+BROKEN  3a a clash stops half way and leaves files no package owns
+          rc=1; [stpkg] ERROR: Path is a directory: rm returned EISDIR (is a directory) /tmp/stpkg-attack-71p0rnp4/files/opt/termux/usr/share/x; 'remove filep' rc=1, lib/first still: '1'
+BROKEN  4d remove crashes when a package's file lies behind a linked folder
+          rc=1, again rc=1; [stpkg] ERROR: ENOTDIR: not a directory, rmdir '/tmp/stpkg-attack-xztxbg4q/files/opt/termux/usr/share/ln'
+BROKEN  3b killed at each of 50 points during a first install
+          leftover after retry: opt/termux/stage-PID/lib1/lib/a.so, opt/termux/stage-PID/lib1/lib/old.so, opt/termux/stage-PID/prog/bin/prog, opt/termux/stage-PID/prog/share/p/d
+              at 3 point(s), e.g. before mkdirSync files/opt/termux/usr/bin
+          leftover after retry: opt/termux/stage-PID/lib1/lib/a.so, opt/termux/stage-PID/lib1/lib/old.so, opt/termux/stage-PID/prog/share/p/d
+              at 4 point(s), e.g. before chmodSync files/opt/termux/usr/bin/prog
+          leftover after retry: opt/termux/stage-PID/lib1/lib/a.so, opt/termux/stage-PID/lib1/lib/old.so
+              at 5 point(s), e.g. before chmodSync files/opt/termux/usr/share/p/d
+          leftover after retry: opt/termux/stage-PID/lib1/lib/old.so
+              at 4 point(s), e.g. before chmodSync files/opt/termux/usr/lib/a.so
+BROKEN  3b killed at each of 96 points during an upgrade
+          leftover after retry: opt/termux/stage-PID/lib1/lib/a.so, opt/termux/stage-PID/prog/bin/prog, opt/termux/stage-PID/prog/share/p/d
+              at 6 point(s), e.g. before mkdirSync files/opt/termux/usr/bin
+          leftover after retry: opt/termux/stage-PID/lib1/lib/a.so, opt/termux/stage-PID/prog/share/p/d
+              at 8 point(s), e.g. before chmodSync files/opt/termux/usr/bin/prog
+          leftover after retry: opt/termux/stage-PID/lib1/lib/a.so
+              at 9 point(s), e.g. before chmodSync files/opt/termux/usr/share/p/d
+          leftover after retry: opt/termux/usr/lib/old.so
+              at 2 point(s), e.g. before rmSync files/opt/termux/usr/lib/old.so
+          LIST BROKEN: [stpkg] ERROR: Expected ':' after property name in JSON at position 59 (line 1 column 60)
+              at 2 point(s), e.g. half-written writeFileSync files/opt/termux/db/prog.json
+          RETRY FAILS: [stpkg] ERROR: Expected ':' after property name in JSON at position 59 (line 1 column 60)
+              at 2 point(s), e.g. half-written writeFileSync files/opt/termux/db/prog.json
+          LIST BROKEN: [stpkg] ERROR: Expected ':' after property name in JSON at position 53 (line 1 column 54)
+              at 1 point(s), e.g. half-written writeFileSync files/opt/termux/db/lib1.json
+          RETRY FAILS: [stpkg] ERROR: Expected ':' after property name in JSON at position 53 (line 1 column 54)
+              at 1 point(s), e.g. half-written writeFileSync files/opt/termux/db/lib1.json
+RECORD: attacks=13 broken=13 control=ok
