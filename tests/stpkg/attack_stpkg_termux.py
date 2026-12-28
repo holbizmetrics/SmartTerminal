@@ -93,7 +93,7 @@ with Box() as b:   # linked folder
 open(tempfile.gettempdir() + "/stpkg-attack-kill.js", "w").write("""
 const fs=require('node:fs');let n=0;const at=+process.env.KILL_AT,half=process.env.KILL_HALF==='1',log=process.env.KILL_LOG;const append=fs.appendFileSync,write=fs.writeFileSync;
 for(const k of ['writeFileSync','renameSync','rmSync','symlinkSync','mkdirSync','chmodSync','rmdirSync']){const o=fs[k];fs[k]=function(...a){n++;
- if(n===at){if(half&&k==='writeFileSync'){const d=Buffer.from(a[1]);o(a[0],d.subarray(0,d.length>>1));}
+ if(n===at){if(half&&k==='writeFileSync'){const d=Buffer.from(a[1]);try{o(a[0],d.subarray(0,d.length>>1));}catch{}}
   write(log,k+' '+a[0]);process.kill(process.pid,'SIGKILL');while(1);}
  return o.apply(this,a);};}
 """)
