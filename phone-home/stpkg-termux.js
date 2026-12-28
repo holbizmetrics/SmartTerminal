@@ -1,9 +1,14 @@
 // stpkg-termux — install Termux packages (.deb), with their dependencies, into SmartTerminal.
 //
-// It owns <prefix>/opt/termux and keeps three rules:
+// It owns <prefix>/opt/termux and keeps these rules:
 //   1. A package is unpacked only if its sha256 equals the one in Termux's index.
 //   2. A program in <prefix>/bin that this module did not put there is never replaced.
 //   3. "Installed" is said only after the program really started once (phone wish P28).
+//   4. Nothing is written or deleted through a link that leads out of opt/termux/usr, also not
+//      through a link inside a link: every folder is resolved for real before it is used.
+//   5. A package cannot take over another package's file, unless it declares that it replaces it.
+//   6. What an interrupted install left behind is on record: installing again finishes it,
+//      `stpkg remove` deletes it. Only one stpkg changes things at a time.
 //
 // Layout:  opt/termux/usr/{bin,lib,share,...}   what Termux keeps in /data/data/com.termux/files/usr
 //          opt/termux/db/<package>.json         version, dependencies, files, launchers
@@ -73,6 +78,22 @@ except Exception as e:
 sys.stdout.buffer.write(("STPKG-JSON " + json.dumps(result) + "\n").encode())
 `;
 
+// Names that end up in a path or in a launcher script. Everything else in the index is ignored.
+const PACKAGE_NAME = /^[a-z0-9][a-z0-9+.-]*$/;
+const PROGRAM_NAME = /^[\w+@:,.~[\]-]+$/;
+
+// Did a program start? A non-zero exit is fine (not every program knows --version), and so is one
+// that is still running. Not fine: killed by a signal, or refused by the shell or the linker.
+// Returns the reason it did not start, or null. `run` is what spawnSync returned.
+function whyNotStarted(run) {
+  if (run.error && run.error.code === 'ETIMEDOUT') return null;
+  if (run.error) return run.error.message;
+  if (run.signal) return `killed by ${run.signal}`;
+  if (run.status > 128 && run.status <= 192) return `ended with ${run.status} (killed by signal ${run.status - 128})`;
+  if (run.status === 126 || run.status === 127) return `could not be started (${run.status})`;
+  return /CANNOT LINK EXECUTABLE|cannot locate symbol/.test(`${run.stdout || ''}${run.stderr || ''}`) ? 'could not be started (linker)' : null;
+}
+
 const mb = (bytes) => (bytes / 1e6).toFixed(1) + ' MB';
 
 // ---- the index ------------------------------------------------------------
@@ -84,7 +105,7 @@ function parseIndex(text) {
       const m = /^([A-Za-z0-9-]+): (.*)$/.exec(line);
       if (m) fields[m[1]] = m[2].trim();
     }
-    if (!fields.Package || !fields.Filename || !fields.SHA256) continue;
+    if (!PACKAGE_NAME.test(fields.Package || '') || !/^[0-9a-f]{64}$/.test(fields.SHA256 || '') || !fields.Filename) continue;
     byName.set(fields.Package, fields);
     for (const p of dependencyGroups(fields.Provides)) providers.set(p[0], fields.Package);
   }
@@ -123,7 +144,9 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
   const REPO = process.env.STPKG_TERMUX_REPO || 'https://packages.termux.dev/apt/termux-main';
   const PYTHON = process.env.STPKG_PYTHON || path.join(BIN, 'python3');
   const SHELL = process.env.STPKG_SH || '/system/bin/sh';
+  const LOCK = path.join(ROOT, 'lock');
   const dbFile = (name) => path.join(DB, name + '.json');
+  const writeDb = (entry) => { const f = dbFile(entry.name); fs.writeFileSync(f + '.part', JSON.stringify(entry)); fs.renameSync(f + '.part', f); };
   const readDb = (name) => { try { return JSON.parse(fs.readFileSync(dbFile(name), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
   const installed = () => (fs.existsSync(DB) ? fs.readdirSync(DB) : []).filter((f) => f.endsWith('.json')).map((f) => readDb(f.slice(0, -5)));
 
@@ -135,7 +158,7 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
     const index = await loadIndex();
     const { wanted, needs } = closure(index, name);
     const todo = [...needs.keys()].filter((n) => (readDb(n) || {}).version !== index.byName.get(n).Version);
-    const sum = (field) => todo.reduce((s, n) => s + Number(index.byName.get(n)[field] || 0), 0);
+    const sum = (field) => todo.reduce((s, n) => s + (Number(index.byName.get(n)[field]) || 0), 0);
     return { index, wanted, needs, todo, downloadBytes: sum('Size'), installedBytes: sum('Installed-Size') * 1024 };
   }
   function describe(plan) {
@@ -172,36 +195,96 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
     return result;
   }
 
+  // One stpkg at a time. A lock whose process is gone does not count.
+  function locked(work) {
+    return async (...args) => {
+      fs.mkdirSync(ROOT, { recursive: true });
+      for (let attempt = 1; ; attempt++) {
+        try { fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' }); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+        const owner = Number(fs.readFileSync(LOCK, 'utf8'));
+        let alive = false;
+        try { if (owner > 0) { process.kill(owner, 0); alive = true; } } catch (e) { alive = e.code === 'EPERM'; }
+        if (alive || attempt > 1) throw new Error(`another stpkg (process ${owner}) is at work. If that is wrong, delete ${LOCK}`);
+        fs.rmSync(LOCK, { force: true });
+      }
+      try { return await work(...args); } finally { fs.rmSync(LOCK, { force: true }); }
+    };
+  }
+
+  // The real folder behind a package path, every link on the way resolved. Refuses to leave USR.
+  // Returns null if it does not exist and `make` is not set.
+  function realFolder(relFolder, make) {
+    if (make) fs.mkdirSync(USR, { recursive: true });
+    if (!fs.existsSync(USR)) return null;
+    const root = fs.realpathSync(USR);
+    let current = root;
+    for (const part of relFolder.split('/').filter((p) => p && p !== '.')) {
+      let next = path.join(current, part);
+      const stat = fs.lstatSync(next, { throwIfNoEntry: false });
+      if (!stat) { if (!make) return null; fs.mkdirSync(next); }
+      else if (stat.isSymbolicLink()) {
+        if (!fs.existsSync(next)) { if (!make) return null; throw new Error(`refused: ${relFolder} leads through a link to nothing`); }
+        next = fs.realpathSync(next);
+        if (next !== root && !next.startsWith(root + path.sep)) throw new Error(`refused: ${relFolder} leads out of ${USR}`);
+      }
+      if (stat && !fs.statSync(next).isDirectory()) { if (!make) return null; throw new Error(`refused: ${relFolder} is not a folder`); }
+      current = next;
+    }
+    return current;
+  }
+  const realPlace = (rel, make) => { const folder = realFolder(path.posix.dirname(rel), make); return folder && path.join(folder, path.posix.basename(rel)); };
+
   // Where a package's symlink must point here, or null if it leads out of the package tree.
+  // Counted from the folder the link really sits in, not from its name.
   function linkTarget(rel, target) {
     const abs = target.startsWith('/' + TERMUX_USR) ? target.slice(TERMUX_USR.length + 1) : target.startsWith('/') ? null : path.posix.join(path.posix.dirname(rel), target);
     if (abs === null || path.posix.normalize(abs).startsWith('..')) return null;
-    return path.posix.relative(path.posix.dirname(rel), path.posix.normalize(abs)) || '.';
+    const root = fs.realpathSync(USR);
+    return path.relative(realFolder(path.posix.dirname(rel), true), path.join(root, path.posix.normalize(abs))) || '.';
+  }
+
+  // Makes room for one file or link. An empty folder may go, a folder with something in it may not.
+  function clear(dest) {
+    const stat = fs.lstatSync(dest, { throwIfNoEntry: false });
+    if (stat && stat.isDirectory()) fs.rmdirSync(dest); else fs.rmSync(dest, { force: true });
   }
 
   function place(source, rel, mode) {
-    const dest = path.join(USR, rel);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.rmSync(dest, { force: true });     // a running program keeps its old file
+    const dest = realPlace(rel, true);
+    clear(dest);                          // a running program keeps its old file
     fs.renameSync(source, dest);
     fs.chmodSync(dest, mode);
   }
 
-  const isOurs = (launcher) => { try { return fs.readFileSync(launcher, 'latin1').includes(LAUNCHER_MARK); } catch (e) { if (e.code === 'ENOENT') return true; throw e; } };
+  // Only a launcher this module wrote for exactly this package may be replaced or deleted.
+  function isOurs(launcher, pkgName) {
+    const stat = fs.lstatSync(launcher, { throwIfNoEntry: false });
+    return !!stat && stat.isFile() && fs.readFileSync(launcher, 'latin1').split('\n')[1] === LAUNCHER_MARK + pkgName;
+  }
+  function deleteLaunchers(programs, pkgName) {
+    for (const p of programs) if (isOurs(path.join(BIN, p), pkgName)) fs.rmSync(path.join(BIN, p));
+  }
 
   function writeLauncher(program, pkgName) {
     const launcher = path.join(BIN, program);
-    // lstat too: a dangling symlink (the app's own links) is "not there" for readFile
-    const present = fs.lstatSync(launcher, { throwIfNoEntry: false });
-    if (present && (present.isSymbolicLink() || !isOurs(launcher))) return false;
+    // lstat: a dangling symlink (one of the app's own links) counts as present
+    if (fs.lstatSync(launcher, { throwIfNoEntry: false }) && !isOurs(launcher, pkgName)) return false;
     const target = path.join(USR, 'bin', program);
     const head = fs.readFileSync(target).subarray(0, 200).toString('latin1');
     // A script's "#!/data/data/com.termux/.../python" cannot be reached here: name its interpreter instead.
     const shebang = /^#!\s*(\S+)(?:[ \t]+(\S+))?/.exec(head);
-    const interpreter = shebang ? path.posix.basename(/\/env$/.test(shebang[1]) ? shebang[2] || 'sh' : shebang[1]) + ' ' : '';
-    fs.writeFileSync(launcher, `#!${SHELL}\n${LAUNCHER_MARK}${pkgName}\nexport LD_LIBRARY_PATH="${path.join(USR, 'lib')}\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec ${interpreter}"${target}" "$@"\n`);
-    fs.chmodSync(launcher, 0o755);
+    const interpreter = shebang ? path.posix.basename(/\/env$/.test(shebang[1]) ? shebang[2] || 'sh' : shebang[1]) : '';
+    if (!PROGRAM_NAME.test(program) || (interpreter && !PROGRAM_NAME.test(interpreter))) return false;
+    const part = path.join(ROOT, 'launcher.part');   // written aside, so there is never half a launcher on PATH
+    fs.writeFileSync(part, `#!${SHELL}\n${LAUNCHER_MARK}${pkgName}\nexport LD_LIBRARY_PATH="${path.join(USR, 'lib')}\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec ${interpreter && interpreter + ' '}"${target}" "$@"\n`);
+    fs.chmodSync(part, 0o755);
+    fs.renameSync(part, launcher);
     return true;
+  }
+
+  // Half-unpacked folders of an interrupted run. Safe because only one stpkg runs at a time.
+  function clearStages() {
+    for (const f of fs.readdirSync(ROOT)) if (f.startsWith('stage-')) fs.rmSync(path.join(ROOT, f), { recursive: true, force: true });
   }
 
   async function install(name) {
@@ -215,6 +298,7 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
 
     const cache = path.join(TMP, 'stpkg-termux-cache'), stage = path.join(ROOT, 'stage-' + process.pid);
     fs.mkdirSync(cache, { recursive: true });
+    clearStages();
     const debs = new Map(), waiting = [...todo];
     let done = 0;
     const worker = async () => {
@@ -233,21 +317,45 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
         try { unpacked.set(n, unpack(debs.get(n), path.join(stage, n))); }
         catch (e) { throw new Error(`${n}: ${e.message}. Nothing was changed.`); }
       }
+      // Whose file is it? Checked for all packages before the first file is moved.
+      const owner = new Map();
+      for (const e of installed()) if (!unpacked.has(e.name)) for (const f of e.files) owner.set(f, e.name);
+      const replaces = (n, other) => dependencyGroups(index.byName.get(n).Replaces).some((g) => g.includes(other));
+      for (const [n, u] of unpacked) for (const [f] of [...u.files, ...u.links]) {
+        const other = owner.get(f);
+        if (other && !replaces(n, other) && !(unpacked.has(other) && replaces(other, n))) throw new Error(`${n} and ${other} both bring ${f}. Nothing was changed.`);
+        if (!other || replaces(n, other)) owner.set(f, n);
+      }
+      // The same path as a file in one package and as a folder in another cannot work either.
+      const plainFiles = new Set([...unpacked.values()].flatMap((u) => u.files.map((f) => f[0])));
+      const isPlainFile = (f) => { if (unpacked.has(owner.get(f))) return plainFiles.has(f); const at = realPlace(f, false), stat = at && fs.lstatSync(at, { throwIfNoEntry: false }); return !!stat && stat.isFile(); };
+      const folders = new Map();
+      for (const [f, n] of owner) for (let d = path.posix.dirname(f); d !== '.'; d = path.posix.dirname(d)) if (!folders.has(d)) folders.set(d, n);
+      for (const [d, n] of folders) if (owner.has(d) && isPlainFile(d)) throw new Error(`${d} is a file in ${owner.get(d)} and a folder in ${n}. Nothing was changed.`);
+      // On record before anything moves, so an interruption can be finished or removed (version null = unfinished).
+      const previous = new Map();
       for (const [n, u] of unpacked) {
-        const before = readDb(n);
-        for (const [rel, mode] of u.files) place(path.join(stage, n, rel), rel, mode);
+        const before = readDb(n), old = before ? before.files : [];
+        previous.set(n, old);
+        writeDb({ name: n, version: null, needs: needs.get(n), requested: n === wanted || !!(before && before.requested), launchers: (before && before.launchers) || [], files: [...new Set([...old, ...[...u.files, ...u.links].map((f) => f[0])])] });
+      }
+      // Files the new versions no longer have go first: a folder may have become a link or a file.
+      for (const [n] of unpacked) deleteFiles(previous.get(n).filter((f) => !owner.has(f)));
+      for (const [n, u] of unpacked) {
+        for (const [rel, mode] of u.files) if (owner.get(rel) === n) place(path.join(stage, n, rel), rel, mode);
         for (const [rel, target] of u.links) {
-          const here = linkTarget(rel, target), dest = path.join(USR, rel);
+          if (owner.get(rel) !== n) continue;
+          const here = linkTarget(rel, target), dest = realPlace(rel, true);
           if (here === null) { outside.push(`${rel} -> ${target}`); continue; }
-          fs.mkdirSync(path.dirname(dest), { recursive: true });
-          fs.rmSync(dest, { force: true });
+          clear(dest);
           fs.symlinkSync(here, dest);
         }
-        const files = [...u.files, ...u.links].map((f) => f[0]);
+        const files = [...u.files, ...u.links].map((f) => f[0]).filter((f) => owner.get(f) === n);
         if (u.scripts.length) scripts.push(n);
-        fs.writeFileSync(dbFile(n), JSON.stringify({ name: n, version: index.byName.get(n).Version, needs: needs.get(n), requested: !!(before && before.requested), launchers: (before && before.launchers) || [], files }));
-        if (before) deleteFiles(before.files.filter((f) => !files.includes(f)));
+        writeDb({ ...readDb(n), version: index.byName.get(n).Version, files });
       }
+    } catch (e) {
+      throw /Nothing was changed/.test(e.message) ? e : new Error(`${e.message}. NOT FINISHED: 'stpkg remove ${wanted}' cleans up, installing again retries.`);
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
     fs.rmSync(cache, { recursive: true, force: true });
     if (scripts.length) log(`note: install scripts not run for: ${scripts.join(', ')}`);
@@ -258,64 +366,73 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
     const programs = entry.files.filter((f) => /^bin\/[^/]+$/.test(f)).map((f) => f.slice(4)).filter((p) => fs.existsSync(path.join(USR, 'bin', p)));
     const refused = [];
     entry.requested = true;
+    const earlier = entry.launchers;
+    entry.launchers = [...new Set([...earlier, ...programs])];
+    writeDb(entry);                       // on record first, for the same reason as the files
     entry.launchers = programs.filter((p) => writeLauncher(p, wanted) || (refused.push(p), false));
-    fs.writeFileSync(dbFile(wanted), JSON.stringify(entry));
-    if (refused.length) log(`kept the existing: ${refused.join(', ')} (already in ${BIN}, not from Termux; the new one is under ${path.join(USR, 'bin')})`);
+    deleteLaunchers(earlier.filter((p) => !entry.launchers.includes(p)), wanted);
+    writeDb(entry);
+    const unusable = refused.filter((p) => !fs.lstatSync(path.join(BIN, p), { throwIfNoEntry: false }));
+    const kept = refused.filter((p) => !unusable.includes(p));
+    if (kept.length) log(`kept the existing: ${kept.join(', ')} (already in ${BIN}, not from this package; the new one is under ${path.join(USR, 'bin')})`);
+    if (unusable.length) log(`no command for: ${JSON.stringify(unusable)} (unsafe name)`);
     if (!entry.launchers.length) { log(`${wanted} is unpacked; it brings no new command.`); return true; }
     if (startOnce(entry.launchers.includes(wanted) ? wanted : entry.launchers[0], entry.launchers)) return true;
     // P28: what does not run must not sit on PATH and look installed.
-    for (const p of entry.launchers) fs.rmSync(path.join(BIN, p), { force: true });
+    deleteLaunchers(entry.launchers, wanted);
     entry.launchers = [];
-    fs.writeFileSync(dbFile(wanted), JSON.stringify(entry));
+    writeDb(entry);
     log(`its commands were taken off PATH. The files are in ${USR}; 'stpkg remove ${wanted}' deletes them.`);
     return false;
   }
 
-  // Did it start? A non-zero exit is fine (not every program knows --version). Killed by a signal,
-  // or the linker or shell refusing it, is not.
   function startOnce(program, launchers) {
     const run = spawnSync(SHELL, [path.join(BIN, program), '--version'], { encoding: 'utf8', timeout: 20000, input: '' });
     const text = `${run.stdout || ''}${run.stderr || ''}`.trim();
-    const why = run.error ? run.error.message : run.signal ? `killed by ${run.signal}`
-      : run.status > 128 ? `ended with ${run.status} (killed by signal ${run.status - 128})`
-      : run.status === 126 || run.status === 127 || /CANNOT LINK EXECUTABLE|cannot locate symbol/.test(text) ? 'could not be started' : null;
+    const why = whyNotStarted(run);
     if (why) { log(`UNPACKED, BUT ${program} DOES NOT RUN: ${why}. ${text.slice(0, 400)}`); return false; }
-    log(`installed: ${launchers.join(', ')}. ${program} started: ${text.split('\n')[0].slice(0, 120) || '(no output)'}`);
+    const untried = launchers.filter((p) => p !== program);
+    log(`installed: ${program}${untried.length ? ` (also there, not tried: ${untried.join(', ')})` : ''}. ${program} started: ${text.split('\n')[0].slice(0, 120) || '(no output)'}`);
     return true;
   }
 
   function deleteFiles(files) {
     const folders = new Set();
     for (const rel of files) {
-      fs.rmSync(path.join(USR, rel), { force: true });
+      const file = realPlace(rel, false);
+      if (!file) continue;
+      fs.rmSync(file, { force: true });
       for (let d = path.posix.dirname(rel); d !== '.'; d = path.posix.dirname(d)) folders.add(d);
     }
     for (const d of [...folders].sort((a, b) => b.length - a.length)) {
-      try { fs.rmdirSync(path.join(USR, d)); } catch (e) { if (!['ENOTEMPTY', 'ENOENT', 'EEXIST'].includes(e.code)) throw e; }
+      const folder = realPlace(d, false);
+      if (!folder || !(fs.lstatSync(folder, { throwIfNoEntry: false }) || { isDirectory: () => false }).isDirectory()) continue;
+      try { fs.rmdirSync(folder); } catch (e) { if (!['ENOTEMPTY', 'ENOENT', 'EEXIST'].includes(e.code)) throw e; }
     }
   }
 
   // Removes a requested package and every dependency no other requested package still needs.
   function remove(name) {
-    const entry = readDb(name);
+    const entry = PACKAGE_NAME.test(name) ? readDb(name) : null;
     if (!entry) return false;
+    clearStages();
     const all = new Map(installed().map((e) => [e.name, e]));
     const keep = new Set(), queue = [...all.values()].filter((e) => e.requested && e.name !== name).map((e) => e.name);
     while (queue.length) { const n = queue.pop(); if (!keep.has(n) && all.has(n)) { keep.add(n); queue.push(...all.get(n).needs); } }
-    const going = [...all.values()].filter((e) => !keep.has(e.name));
+    const going = [...all.values()].filter((e) => !keep.has(e.name)).sort((a, b) => (a.name === name) - (b.name === name));   // the named one last: if interrupted, `remove` can be repeated
     const keptFiles = new Set([...keep].flatMap((n) => all.get(n).files));
-    for (const p of entry.launchers) if (isOurs(path.join(BIN, p))) fs.rmSync(path.join(BIN, p), { force: true });
+    deleteLaunchers(entry.launchers, name);
     for (const e of going) { deleteFiles(e.files.filter((f) => !keptFiles.has(f))); fs.rmSync(dbFile(e.name)); }
     if (keep.has(name)) {
       entry.requested = false; entry.launchers = [];
-      fs.writeFileSync(dbFile(name), JSON.stringify(entry));
+      writeDb(entry);
       log(`${name}: commands removed; the package stays, another one needs it`);
     }
     log(`removed ${going.length} package(s)${going.length ? ': ' + going.map((e) => e.name).join(', ') : ''}`);
     return true;
   }
 
-  return { install, remove, installed, plan: async (name) => describe(await makePlan(name)) };
+  return { install: locked(install), remove: locked(remove), installed, plan: async (name) => describe(await makePlan(name)) };
 }
 
-module.exports = { create, parseIndex, closure, dependencyGroups };
+module.exports = { create, whyNotStarted, parseIndex, closure, dependencyGroups };

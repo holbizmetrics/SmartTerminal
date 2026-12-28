@@ -30,6 +30,7 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const http = require('node:http');
 const { execFileSync, spawnSync } = require('node:child_process');
+const { create: createTermux, whyNotStarted } = require('./stpkg-termux.js');
 
 // ---- prefix + dirs -------------------------------------------------------
 // HOME is <prefix>/home (set by NodeRuntimeService), so prefix = dirname(HOME).
@@ -178,6 +179,10 @@ async function install(name) {
   if (!entry) die(`'${name}' is not in the short list (stpkg list). From Termux: stpkg termux ${name}`);
   fs.mkdirSync(BIN, { recursive: true });
   fs.mkdirSync(OPT, { recursive: true });
+  for (const b of entry.bins) {
+    if (fs.lstatSync(path.join(BIN, b), { throwIfNoEntry: false }) && !isLinkInto(path.join(BIN, b), path.join(OPT, name)))
+      die(`${path.join(BIN, b)} exists and is not from this package. Nothing was changed.`);
+  }
 
   log(`fetching ${name} <- ${entry.url}`);
   const buf = await download(entry.url);
@@ -223,7 +228,9 @@ async function install(name) {
   // P28: a binary Android refuses must not stay on PATH and be called installed.
   const first = entry.bins[0];
   const probe = spawnSync(path.join(BIN, first), ['--version'], { encoding: 'utf8', timeout: 20000, input: '' });
-  const refused = probe.signal ? `killed by ${probe.signal}` : probe.error ? probe.error.message : null;
+  // Without the first check a shell would run any text file as a script and call that a start.
+  const head = fs.readFileSync(path.join(BIN, first)).subarray(0, 4).toString('latin1');
+  const refused = !/^(\x7fELF|#!|MZ)/.test(head) ? 'is not a program' : whyNotStarted(probe);
   if (refused) {
     for (const b of entry.bins) fs.rmSync(path.join(BIN, b), { force: true });
     die(`${name} does not run here: ${first} ${refused}. Taken off PATH again (the file is in ${pkgDir}).`);
@@ -237,6 +244,11 @@ function linkBin(binName, target) {
   try { fs.unlinkSync(link); } catch { /* absent */ }
   fs.symlinkSync(target, link);
   log(`symlink ${link} -> ${target}`);
+}
+
+function isLinkInto(link, dir) {
+  const stat = fs.lstatSync(link, { throwIfNoEntry: false });
+  return !!stat && stat.isSymbolicLink() && path.resolve(BIN, fs.readlinkSync(link)).startsWith(dir + path.sep);
 }
 
 // shallow recursive search for a filename under dir
@@ -255,8 +267,7 @@ function removeListed(name) {
   if (!REGISTRY[name] || !fs.existsSync(dir)) return false;
   for (const b of REGISTRY[name].bins) {
     const link = path.join(BIN, b);
-    const stat = fs.lstatSync(link, { throwIfNoEntry: false });
-    if (stat && stat.isSymbolicLink() && path.resolve(BIN, fs.readlinkSync(link)).startsWith(dir + path.sep)) fs.unlinkSync(link);
+    if (isLinkInto(link, dir)) fs.unlinkSync(link);
   }
   fs.rmSync(dir, { recursive: true, force: true });
   log(`removed ${name}`);
@@ -277,7 +288,7 @@ prefix: ${PREFIX}`);
 
 async function main() {
   const [cmd, arg] = process.argv.slice(2);
-  const termux = require('./stpkg-termux.js').create({ PREFIX, BIN, OPT, TMP, log, download });
+  const termux = createTermux({ PREFIX, BIN, OPT, TMP, log, download });
   switch (cmd) {
     case 'install':
       if (!arg) die('usage: stpkg install <name>');
@@ -293,13 +304,13 @@ async function main() {
       break;
     case 'remove':
       if (!arg) die('usage: stpkg remove <name>');
-      if (!termux.remove(arg) && !removeListed(arg)) die(`'${arg}' is not installed by stpkg`);
+      if (!await termux.remove(arg) && !removeListed(arg)) die(`'${arg}' is not installed by stpkg`);
       break;
     case 'list':
       for (const [n, e] of Object.entries(REGISTRY))
         console.log(`  ${n.padEnd(10)} ${e.kind.padEnd(7)} ${e.url}`);
       for (const e of termux.installed().filter((x) => x.requested))
-        console.log(`  ${e.name.padEnd(10)} termux  ${e.version} (installed)`);
+        console.log(`  ${e.name.padEnd(10)} termux  ${e.version || ''} ${e.version ? '(installed)' : '(NOT FINISHED: install again or remove)'}`);
       break;
     case 'help': case undefined: usage(); break;
     default: die(`unknown command '${cmd}'. Try: stpkg help`);
