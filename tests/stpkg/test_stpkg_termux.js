@@ -97,7 +97,7 @@ server.listen(0, '127.0.0.1', async () => {
   await stpkg('termux', 'chain1'); await stpkg('termux', 'chain2');
   // Read from the link itself: Windows refuses to write through it, so "nothing arrived" proves nothing here.
   const inner = fs.lstatSync(usr('top/l'), { throwIfNoEntry: false }) ? path.resolve(usr('top'), fs.readlinkSync(usr('top/l'))) : null;
-  check('a link placed through another link still points into the package folder', inner !== null && path.relative(usr(''), inner) === 'home', inner);
+  check('a link that leads out by way of another link is left out', has(usr('top/keep')) && inner === null, inner);
   r = await stpkg('termux', 'chain3');
   check('a link through a link cannot lead out: nothing written to files/home', fs.readdirSync(path.join(P, 'home')).length === 0, r.out + fs.readdirSync(path.join(P, 'home')));
   const removed = []; for (const n of ['chain3', 'chain2', 'chain1']) removed.push((await stpkg('remove', n)).code);
@@ -124,6 +124,18 @@ server.listen(0, '127.0.0.1', async () => {
   r = await stpkg('termux', 'filepkg');
   check('a file where another package has a folder: refused, nothing changed', r.code === 1 && /Nothing was changed/.test(r.out) && tree() === before, r.out);
   await stpkg('remove', 'dirpkg');
+
+  // Same place under two names, and links that were left out (Linux session, 341c3d0e: 9a, 9b, 9c)
+  await stpkg('termux', 'haslink'); before = tree();
+  r = await stpkg('termux', 'vialink');
+  check('two names for one place are seen as one: refused, nothing changed', r.code === 1 && /both bring share\/real\/f/.test(r.out) && tree() === before && fs.readFileSync(usr('share/real/f'), 'utf8') === 'mine', r.out);
+  await stpkg('termux', 'vialink2'); await stpkg('remove', 'haslink');
+  r = await stpkg('remove', 'vialink2');
+  check('a file placed through a link is found again after the link is gone', r.code === 0 && !has(usr('share/real')), r.out + tree());
+  await stpkg('termux', 'leftout'); await stpkg('termux', 'foldery');
+  r = await stpkg('remove', 'leftout');
+  check('a link that was left out does not block remove, nor touch another package', r.code === 0 && has(usr('share/x/f')) && !has(usr('lib/leftout.so')), r.out);
+  await stpkg('remove', 'foldery');
 
   await stpkg('termux', 'turns');
   await stpkg('termux', 'taker');
@@ -155,10 +167,18 @@ server.listen(0, '127.0.0.1', async () => {
   check('killed while moving files: installing again finishes, no leftovers', r.code === 0 && /installed: hello/.test(r.out) && !/stage-/.test(tree()), r.out + tree());
 
   const lock = path.join(P, 'opt/termux/lock');
-  fs.writeFileSync(lock, String(process.pid));
+  fs.writeFileSync(lock, `${process.pid} ?\n`);
   r = await stpkg('remove', 'hello');
   check('a second stpkg at the same time is refused', r.code === 1 && /another stpkg/.test(r.out) && has(bin('hello')), r.out);
-  fs.writeFileSync(lock, '999999999');
+  fs.writeFileSync(lock, String(process.pid));       // cut off while it was written
+  r = await stpkg('termux', 'hello');
+  check('a half-written lock does not block, whatever number it holds', r.code === 0, r.out);
+  if (fs.existsSync('/proc/self/stat')) {
+    fs.writeFileSync(lock, `${process.pid} 1\n`);
+    r = await stpkg('termux', 'hello');
+    check('a process number that was given out again does not block', r.code === 0, r.out);
+  } else console.log('NOT RUN here: a process number that was given out again (needs /proc)');
+  fs.writeFileSync(lock, '999999999 1\n');
   r = await stpkg('remove', 'hello');
   check('a lock left by a dead stpkg does not block', r.code === 0 && !has(bin('hello')), r.out);
 

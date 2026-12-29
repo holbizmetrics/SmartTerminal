@@ -56,6 +56,11 @@ package("same1", [(USR + "bin/same", "exec", hello)])
 package("same2", [(USR + "bin/same", "exec", hello.replace("hello", "other"))])
 package("dirpkg", [(USR + "share/thing/inside", "file", "x")])
 package("filepkg", [(USR + "share/thing", "file", "x"), lib("filepkg.so")])
+package("haslink", [(USR + "share/real/f", "file", "mine"), (USR + "share/ln", "link", "real")])
+package("vialink", [(USR + "share/ln/f", "file", "yours")])                       # really haslink's share/real/f
+package("vialink2", [(USR + "share/ln/g", "file", "g")])
+package("leftout", [(USR + "share/x", "link", "/system/x"), (USR + "lib/leftout.so", "file", "x")])
+package("foldery", [(USR + "share/x/f", "file", "x")])
 package("turns", [(USR + "share/turn", "file", "x")] if second else [(USR + "share/turn/a", "file", "x")], version="2.0" if second else "1.0")
 moved = [lib("moved.so")]
 package("mover", [lib("mover.so")] + ([] if second else moved), version="2.0" if second else "1.0")

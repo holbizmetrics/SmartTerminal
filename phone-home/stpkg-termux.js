@@ -195,16 +195,32 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
     return result;
   }
 
-  // One stpkg at a time. A lock whose process is gone does not count.
+  // When a process started, so that a number given out again (after a restart) is not mistaken for
+  // the old process. '?' where the system does not tell.
+  function startOf(pid) {
+    try { return fs.readFileSync(`/proc/${pid}/stat`, 'latin1').replace(/^.*\)/s, '').trim().split(' ')[19] || '?'; } catch { return '?'; }
+  }
+  // One stpkg at a time. The lock holds "<process> <start>\n"; it counts only while that process lives.
+  async function lockIsHeld() {
+    let text = '';
+    for (let look = 1; look <= 3; look++) {              // without the line end it is just being written, or was cut off
+      try { text = fs.readFileSync(LOCK, 'latin1'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+      if (text.endsWith('\n')) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const m = /^(\d+) (\S+)\n$/.exec(text);
+    if (!m) return null;
+    try { process.kill(Number(m[1]), 0); } catch { return null; }   // gone, or (EPERM) another user's: not a stpkg of this app
+    const start = startOf(m[1]);
+    return start !== '?' && m[2] !== '?' && start !== m[2] ? null : m[1];
+  }
   function locked(work) {
     return async (...args) => {
       fs.mkdirSync(ROOT, { recursive: true });
       for (let attempt = 1; ; attempt++) {
-        try { fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' }); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-        const owner = Number(fs.readFileSync(LOCK, 'utf8'));
-        let alive = false;
-        try { if (owner > 0) { process.kill(owner, 0); alive = true; } } catch (e) { alive = e.code === 'EPERM'; }
-        if (alive || attempt > 1) throw new Error(`another stpkg (process ${owner}) is at work. If that is wrong, delete ${LOCK}`);
+        try { fs.writeFileSync(LOCK, `${process.pid} ${startOf(process.pid)}\n`, { flag: 'wx' }); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+        const owner = await lockIsHeld();
+        if (owner || attempt > 1) throw new Error(`another stpkg (process ${owner || 'unknown'}) is at work. If that is wrong, delete ${LOCK}`);
         fs.rmSync(LOCK, { force: true });
       }
       try { return await work(...args); } finally { fs.rmSync(LOCK, { force: true }); }
@@ -234,14 +250,59 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
   }
   const realPlace = (rel, make) => { const folder = realFolder(path.posix.dirname(rel), make); return folder && path.join(folder, path.posix.basename(rel)); };
 
-  // Where a package's symlink must point here, or null if it leads out of the package tree.
-  // Counted from the folder the link really sits in, not from its name.
-  function linkTarget(rel, target) {
-    const abs = target.startsWith('/' + TERMUX_USR) ? target.slice(TERMUX_USR.length + 1) : target.startsWith('/') ? null : path.posix.join(path.posix.dirname(rel), target);
-    if (abs === null || path.posix.normalize(abs).startsWith('..')) return null;
-    const root = fs.realpathSync(USR);
-    return path.relative(realFolder(path.posix.dirname(rel), true), path.join(root, path.posix.normalize(abs))) || '.';
+  // Follows `target` from `folder` (both package paths) the way the system will, through every link
+  // that `linkAt` knows. Returns the real package path, or null if it leaves the package tree.
+  function follow(folder, target, linkAt) {
+    const termux = '/' + TERMUX_USR;
+    if (target.startsWith('/') && !(target + '/').startsWith(termux)) return null;
+    const here = target.startsWith('/') ? [] : folder.split('/').filter((p) => p && p !== '.');
+    const parts = (target.startsWith('/') ? target.slice(termux.length) : target).split('/');
+    for (let hops = 0; parts.length;) {
+      const part = parts.shift();
+      if (!part || part === '.') continue;
+      if (part === '..') { if (!here.length) return null; here.pop(); continue; }
+      const link = linkAt([...here, part].join('/'));
+      if (link === undefined) { here.push(part); continue; }
+      if (++hops > 40) throw new Error(`links in a circle at ${[...here, part].join('/')}`);
+      if (link.startsWith('/')) { if (!(link + '/').startsWith(termux)) return null; here.length = 0; parts.unshift(...link.slice(termux.length).split('/')); }
+      else parts.unshift(...link.split('/'));
+    }
+    return here.join('/');
   }
+
+  // Gives every file and link of the unpacked packages its REAL place, so that two names for one
+  // place are seen as one, and drops links that lead out. `gone` are places the update clears.
+  function settle(unpacked, gone, outside) {
+    const root = fs.existsSync(USR) ? fs.realpathSync(USR) : null;
+    let links = new Map();
+    const linkAt = (rel) => {
+      if (links.has(rel)) return links.get(rel);
+      if (!root || gone.has(rel)) return undefined;
+      const stat = fs.lstatSync(path.join(root, rel), { throwIfNoEntry: false });
+      return stat && stat.isSymbolicLink() ? fs.readlinkSync(path.join(root, rel)).replace(/\\/g, '/') : undefined;
+    };
+    const real = (rel) => { const folder = follow('', path.posix.dirname(rel), linkAt); if (folder === null) throw new Error(`${rel} leads out of the package folder. Nothing was changed.`); return path.posix.join(folder, path.posix.basename(rel)); };
+    const all = [...unpacked.values()].flatMap((u) => u.links);
+    // A link may sit in a folder that is itself a link: repeat until the places no longer change.
+    for (let round = 1; ; round++) {
+      const next = new Map();
+      for (const [rel, target] of all) {
+        const at = real(rel), folder = path.posix.dirname(at);
+        // The link itself is not followed here, only the folders on the way to its target.
+        if (follow(folder, path.posix.dirname(target), linkAt) !== null && follow(folder, target, (r) => (r === at ? undefined : linkAt(r))) !== null) next.set(at, target);
+      }
+      const same = next.size === links.size && [...next].every(([k, v]) => links.get(k) === v);
+      links = next;
+      if (same) break;
+      if (round > 40) throw new Error('the links of these packages do not settle. Nothing was changed.');
+    }
+    for (const u of unpacked.values()) {
+      u.files = u.files.map(([rel, mode]) => [real(rel), mode, rel]);
+      u.links = u.links.map(([rel, target]) => [real(rel), target, rel]).filter(([at, target]) => links.get(at) === target || (outside.push(`${at} -> ${target}`), false));
+    }
+  }
+  // What to write into the link: Termux's own absolute paths become relative ones.
+  const linkText = (at, target) => (target.startsWith('/') ? path.posix.relative(path.posix.dirname(at), target.slice(TERMUX_USR.length + 1) || '.') || '.' : target);
 
   // Makes room for one file or link. An empty folder may go, a folder with something in it may not.
   function clear(dest) {
@@ -317,6 +378,8 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
         try { unpacked.set(n, unpack(debs.get(n), path.join(stage, n))); }
         catch (e) { throw new Error(`${n}: ${e.message}. Nothing was changed.`); }
       }
+      const previous = new Map([...unpacked.keys()].map((n) => [n, (readDb(n) || { files: [] }).files]));
+      settle(unpacked, new Set([...previous.values()].flat()), outside);
       // Whose file is it? Checked for all packages before the first file is moved.
       const owner = new Map();
       for (const e of installed()) if (!unpacked.has(e.name)) for (const f of e.files) owner.set(f, e.name);
@@ -326,29 +389,23 @@ function create({ PREFIX, BIN, OPT, TMP, log, download }) {
         if (other && !replaces(n, other) && !(unpacked.has(other) && replaces(other, n))) throw new Error(`${n} and ${other} both bring ${f}. Nothing was changed.`);
         if (!other || replaces(n, other)) owner.set(f, n);
       }
-      // The same path as a file in one package and as a folder in another cannot work either.
-      const plainFiles = new Set([...unpacked.values()].flatMap((u) => u.files.map((f) => f[0])));
-      const isPlainFile = (f) => { if (unpacked.has(owner.get(f))) return plainFiles.has(f); const at = realPlace(f, false), stat = at && fs.lstatSync(at, { throwIfNoEntry: false }); return !!stat && stat.isFile(); };
-      const folders = new Map();
-      for (const [f, n] of owner) for (let d = path.posix.dirname(f); d !== '.'; d = path.posix.dirname(d)) if (!folders.has(d)) folders.set(d, n);
-      for (const [d, n] of folders) if (owner.has(d) && isPlainFile(d)) throw new Error(`${d} is a file in ${owner.get(d)} and a folder in ${n}. Nothing was changed.`);
+      // The same place as a file (or link) in one package and as a folder in another cannot work either.
+      for (const [f, n] of owner) for (let d = path.posix.dirname(f); d !== '.'; d = path.posix.dirname(d))
+        if (owner.has(d)) throw new Error(`${d} is a file in ${owner.get(d)} and a folder in ${n}. Nothing was changed.`);
       // On record before anything moves, so an interruption can be finished or removed (version null = unfinished).
-      const previous = new Map();
       for (const [n, u] of unpacked) {
-        const before = readDb(n), old = before ? before.files : [];
-        previous.set(n, old);
+        const before = readDb(n), old = previous.get(n);
         writeDb({ name: n, version: null, needs: needs.get(n), requested: n === wanted || !!(before && before.requested), launchers: (before && before.launchers) || [], files: [...new Set([...old, ...[...u.files, ...u.links].map((f) => f[0])])] });
       }
       // Files the new versions no longer have go first: a folder may have become a link or a file.
       for (const [n] of unpacked) deleteFiles(previous.get(n).filter((f) => !owner.has(f)));
       for (const [n, u] of unpacked) {
-        for (const [rel, mode] of u.files) if (owner.get(rel) === n) place(path.join(stage, n, rel), rel, mode);
+        for (const [rel, mode, name] of u.files) if (owner.get(rel) === n) place(path.join(stage, n, name), rel, mode);
         for (const [rel, target] of u.links) {
           if (owner.get(rel) !== n) continue;
-          const here = linkTarget(rel, target), dest = realPlace(rel, true);
-          if (here === null) { outside.push(`${rel} -> ${target}`); continue; }
+          const dest = realPlace(rel, true);
           clear(dest);
-          fs.symlinkSync(here, dest);
+          fs.symlinkSync(linkText(rel, target), dest);
         }
         const files = [...u.files, ...u.links].map((f) => f[0]).filter((f) => owner.get(f) === n);
         if (u.scripts.length) scripts.push(n);
