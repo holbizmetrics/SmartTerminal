@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the app's own PhoneHomeFiles.cs on a PC. Start it with "dotnet run", this folder as the project; optional argument: a folder with real files. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\SmartTerminal\Services\PhoneHomeFiles.cs" />
+  </ItemGroup>
+</Project>

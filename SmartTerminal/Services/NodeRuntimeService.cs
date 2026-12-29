@@ -252,9 +252,9 @@ public static class NodeRuntimeService
     /// </summary>
     /// <summary>
     /// Copies the phone-side tools (the briefing CLAUDE.md, the bus client, stpkg, tcat)
-    /// from the app package into the home folder -- only files that are MISSING. The
-    /// session on the device edits these (it rewrote bus.cjs and its CLAUDE.md), so an
-    /// existing file is never overwritten.
+    /// from the app package into the home folder. Missing files are added and unedited old
+    /// ones updated; a file the user or the session on the device edited is never
+    /// overwritten (it rewrote bus.cjs and its CLAUDE.md once). Rule: PhoneHomeFiles.
     ///
     /// Until 2026-12-02 these were pushed by hand over adb once and lived only in the home
     /// folder. When the home folder was deleted with the app, a fresh session found "no
@@ -263,18 +263,37 @@ public static class NodeRuntimeService
     private static void InstallPhoneHome(string homeDir, string binDir)
     {
         string[] names = { "CLAUDE.md", "bus.cjs", "bus-http.cjs", "isogit.umd.js", "stpkg.js", "stpkg-termux.js", "tcat.js" };
-        int copied = 0, kept = 0, notBundled = 0;
+        int copied = 0, updated = 0, kept = 0, notBundled = 0;
+        string shipped = "";
+        try
+        {
+            using var list = Microsoft.Maui.Storage.FileSystem
+                .OpenAppPackageFileAsync("phone-home/SHIPPED-VERSIONS.txt").GetAwaiter().GetResult();
+            using var reader = new StreamReader(list);
+            shipped = reader.ReadToEnd();
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Error(Tag, $"phone-home: list of shipped versions unreadable, old tools stay: {ex.Message}");
+        }
+        var files = new PhoneHomeFiles(homeDir, Path.Combine(Path.GetDirectoryName(binDir)!, "phone-home-delivered.txt"), shipped);
         foreach (var name in names)
         {
-            string target = Path.Combine(homeDir, name);
-            if (File.Exists(target)) { kept++; continue; }
             try
             {
                 using var asset = Microsoft.Maui.Storage.FileSystem
                     .OpenAppPackageFileAsync("phone-home/" + name).GetAwaiter().GetResult();
-                using var output = File.Create(target);
-                asset.CopyTo(output);
-                copied++;
+                using var bundled = new MemoryStream();
+                asset.CopyTo(bundled);
+                switch (files.Install(name, bundled.ToArray()))
+                {
+                    case PhoneHomeFiles.Outcome.Copied: copied++; break;
+                    case PhoneHomeFiles.Outcome.Updated: updated++; break;
+                    case PhoneHomeFiles.Outcome.KeptEdited:
+                        kept++;
+                        Android.Util.Log.Info(Tag, $"phone-home: {name} was edited on the phone, kept as it is");
+                        break;
+                }
             }
             catch (FileNotFoundException)
             {
@@ -341,7 +360,7 @@ public static class NodeRuntimeService
             }
         }
 
-        Android.Util.Log.Info(Tag, $"phone-home: files={names.Length} copied={copied} kept={kept} not_bundled={notBundled}");
+        Android.Util.Log.Info(Tag, $"phone-home: files={names.Length} copied={copied} updated={updated} kept_edited={kept} not_bundled={notBundled}");
     }
 
     /// <summary>

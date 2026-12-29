@@ -46,13 +46,28 @@ else
   LIST_BEFORE=$(mktemp); LIST_ARCHIVE=$(mktemp); LIST_NOW=$(mktemp); SIZES_BEFORE=$(mktemp); SIZES_NOW=$(mktemp)
   # Sizes too, not only names: a name-only check passed a truncated file (Astra/Codex review
   # 2026-12-11). tools/backup-size-check.sh judges files whose size did not change meanwhile.
-  file_sizes() { adb_do shell "run-as $PACKAGE find files/home -type f -exec stat -c '%s %n' {} +" | tr -d '\r' | sort -k2; }
+  # xargs, not `-exec ... {} +`: the phone's find failed with "Argument list too long" at 38,000 files (2026-12-29).
+  file_sizes() { adb_do shell "run-as $PACKAGE sh -c 'find files/home -type f -print0 | xargs -0 stat -c \"%s %n\"'" | tr -d '\r' | sort -k2; }
   adb_do shell "run-as $PACKAGE find files/home" | tr -d '\r' | sed 's:/$::' | sort > "$LIST_BEFORE"
   file_sizes > "$SIZES_BEFORE"
+  if [ ! -s "$LIST_BEFORE" ] || [ ! -s "$SIZES_BEFORE" ]; then
+    echo "STOP: could not list the files on the phone. Nothing was copied, nothing installed." >&2
+    exit 3
+  fi
   adb_do exec-out run-as "$PACKAGE" tar -cf - files/home > "$BACKUP_FILE"
+  # Without this a lost connection left LIST_NOW empty, and every missing file counted as "deleted
+  # meanwhile": missing=0 on an archive that held 35,103 of 50,237 entries (2026-12-29).
+  if [ "$(adb_do get-state 2>/dev/null | tr -d '\r')" != "device" ]; then
+    echo "STOP: the connection to the phone was lost during the backup. It is INCOMPLETE: $BACKUP_FILE. Not installing." >&2
+    exit 3
+  fi
   tar -tf "$BACKUP_FILE" | sed 's:/$::' | sort > "$LIST_ARCHIVE"
   adb_do shell "run-as $PACKAGE find files/home" | tr -d '\r' | sed 's:/$::' | sort > "$LIST_NOW"
   file_sizes > "$SIZES_NOW"
+  if [ ! -s "$LIST_NOW" ] || [ ! -s "$SIZES_NOW" ]; then
+    echo "STOP: the phone could not be listed after the copy, so the backup cannot be judged: $BACKUP_FILE. Not installing." >&2
+    exit 3
+  fi
   # missing = listed before, not in the archive, and still on the phone
   MISSING=$(comm -23 "$LIST_BEFORE" "$LIST_ARCHIVE" | comm -12 - "$LIST_NOW")
   N_BEFORE=$(wc -l < "$LIST_BEFORE" | tr -d ' ')
