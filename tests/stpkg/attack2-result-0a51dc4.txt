@@ -1,0 +1,22 @@
+HOLDS   6 random packages: 240 seeds, 960 installs, 740 accepted
+          no write or delete outside, nothing left behind
+HOLDS   7a a lock left by a dead stpkg whose number another process has now
+          rc=0; [stpkg] installed: good. good started: ran-ok
+HOLDS   7b lock is empty
+          rc=0; [stpkg] installed: good. good started: ran-ok
+HOLDS   7b lock is dead process
+          rc=0; [stpkg] installed: good. good started: ran-ok
+HOLDS   7b lock is garbage
+          rc=0; [stpkg] installed: good. good started: ran-ok
+HOLDS   8a honest package from the older version: usable and removable
+          rc=0,0; [stpkg] removed 1 package(s): hello
+BROKEN  8b state of a hostile package from the older version: app files stay, remove works
+          placed by old version: 'EVIL'; remove rc=1,0; [stpkg] ERROR: refused: evil leads out of /tmp/stpkg-attack-0rfhqnqn/files/opt/termux/usr
+HOLDS   9a same file under two names through a linked folder: q must not take or delete p's file
+          install q rc=1, file then 'of p'; after 'remove q': of p
+HOLDS   9b link's package removed first: the other package's file stays for good
+          rc=(0, 0); opt/termux/usr/share/real/f: <FileNotFoundError>
+HOLDS   9c a left-out link whose name is a folder of another package: remove fails
+          install rc=(0, 0); remove rc=0; [stpkg] removed 1 package(s): p
+RECORD: checks=10 broken=1
+exit=1

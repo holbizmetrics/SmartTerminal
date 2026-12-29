@@ -1,0 +1,13 @@
+HOLDS   10a random updates: 160 seeds, 1440 installs, 1124 accepted: outside untouched, no hang, remove works, nothing left
+          all four hold
+BROKEN  10b a refused update stops half way (remove cleans up, see 10a)
+          67x  e.g. seed 1: refused, but not 'Nothing was changed': [stpkg] ERROR: ENOTDIR: not a directory, lstat '/tmp/stpkg-attack-1kvdar6l/files/opt/termux/usr/lib/c'. NOT FINISHED: 'stpkg remove p0' cleans up, installing again retries.
+          32x  e.g. seed 0: refused, but not 'Nothing was changed': [stpkg] ERROR: links in a circle at a/b/lib. NOT FINISHED: 'stpkg remove p1' cleans up, installing again retries.
+          9x  e.g. seed 9: refused, but not 'Nothing was changed': [stpkg] ERROR: EISDIR: illegal operation on a directory, read
+HOLDS   11 links in a circle
+          rc=1; [stpkg] ERROR: links in a circle at x. NOT FINISHED: 'stpkg remove ring' cleans up, installing again retries.
+HOLDS   12 six stpkg at once, no lock yet: two inside at the same time
+          in 0 of 40 rounds
+BROKEN  12 six stpkg at once, an old lock is lying there: two inside at the same time
+          in 4 of 40 rounds
+RECORD: checks=5 broken=2

@@ -1,0 +1,30 @@
+HOLDS   CONTROL honest package installs and removes cleanly
+          rc=0,0
+HOLDS   1a write outside through two symlinks
+          rc=0,0 usr/evil resolves to opt/termux/usr/evil; files/bin/node now: "the app's own program"
+HOLDS   4a remove deletes outside through the same link
+          files/bin/node after remove: the app's own program; [stpkg] removed 1 package(s): stage2
+HOLDS   1b overwrite a file in the user's home
+          files/home/.bashrc: 'user file'
+HOLDS   2a package name with ../ from the index
+          rc=1; files/bin/node: "the app's own program"; new outside: []; [stpkg] ERROR: 'victim' needs '../../../bin', which is not in Termux's index
+HOLDS   2b same, while the install is REFUSED ('Nothing was changed')
+          rc=1; files/bin/node: "the app's own program"; [stpkg] ERROR: 'top' needs '../../../bin', which is not in Termux's index
+HOLDS   2c program name is run as shell code by the launcher
+          rc=0; program name 'x`touch pwned`'; [stpkg] inj is unpacked; it brings no new command.
+HOLDS   4b remove A deletes the command that now belongs to B
+          launcher was pb's: False; after 'remove pa': '<FileNotFoundError>'
+HOLDS   4c upgrade: a file that moved between two packages is deleted
+          rc=0; lib/x.so: 'v2'; [stpkg] installed: app. app started: ran-ok
+HOLDS   5a 'installed' names a program that does not start
+          rc=0; [stpkg] installed: multi (also there, not tried: dead). multi started: ran-ok
+HOLDS   3a a clash stops half way and leaves files no package owns
+          rc=1; [stpkg] ERROR: share/x is a file in filep and a folder in dirp. Nothing was changed.; 'remove filep' rc=1, lib/first still: '<FileNotFoundError>'
+HOLDS   4d remove crashes when a package's file lies behind a linked folder
+          rc=0, again rc=1; [stpkg] ERROR: 'inln' is not installed by stpkg
+HOLDS   3b killed at each of 134 points during a first install
+          nothing lost, retry repairs everything
+HOLDS   3b killed at each of 122 points during an upgrade
+          nothing lost, retry repairs everything
+RECORD: attacks=13 broken=0 control=ok
+exit=0
