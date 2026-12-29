@@ -1,0 +1,6 @@
+control                            exit 0 | ok | RECORD: backup-in-parts entries=10 files=7 missing_or_different=0 compared=sha256
+folder find cannot read            exit 0 | WRONG: says complete, lost ['project/secret/deep/thesis.txt'] | RECORD: backup-in-parts entries=8 files=6 missing_or_different=0 compared=sha256
+line break in a file name          exit 3 | refused | note: 1 entries cannot be backed up (sockets, pipes, or names with line breaks) ; note: 1 entries cannot be backed up (sockets, pipes, or names with line breaks) ; note: 1 entries cannot be backed up (socke
+bars in a file name                exit 0 | ok | RECORD: backup-in-parts entries=11 files=8 missing_or_different=0 compared=sha256
+name like an option, dead link     exit 0 | ok | RECORD: backup-in-parts entries=12 files=8 missing_or_different=0 compared=sha256
+a socket (note expected)           exit 0 | ok | note: 1 entries cannot be backed up (sockets, pipes, or names with line breaks) ; note: 1 entries cannot be backed up (sockets, pipes, or names with line breaks) ; RECORD: backup-in-parts entries=10 files=7 miss
