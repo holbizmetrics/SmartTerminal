@@ -48,6 +48,9 @@ public static class NodeRuntimeService
 
     public static bool NodeAvailable { get; private set; }
 
+    /// <summary>Holds what the terminal should say once about helper files an update left alone.</summary>
+    public static PhoneHomeFiles? HelperFiles { get; private set; }
+
     public static void Setup()
     {
 #if ANDROID
@@ -262,7 +265,14 @@ public static class NodeRuntimeService
     /// </summary>
     private static void InstallPhoneHome(string homeDir, string binDir)
     {
-        string[] names = { "CLAUDE.md", "bus.cjs", "bus-http.cjs", "isogit.umd.js", "stpkg.js", "stpkg-termux.js", "tcat.js" };
+        // Files on one line only work together: they are updated together or not at all.
+        string[][] groups =
+        {
+            new[] { "CLAUDE.md" },
+            new[] { "bus.cjs", "bus-http.cjs", "isogit.umd.js" },
+            new[] { "stpkg.js", "stpkg-termux.js" },
+            new[] { "tcat.js" },
+        };
         int copied = 0, updated = 0, kept = 0, notBundled = 0;
         string shipped = "";
         try
@@ -276,34 +286,43 @@ public static class NodeRuntimeService
         {
             Android.Util.Log.Error(Tag, $"phone-home: list of shipped versions unreadable, old tools stay: {ex.Message}");
         }
+        HelperFiles = null;
         var files = new PhoneHomeFiles(homeDir, Path.Combine(Path.GetDirectoryName(binDir)!, "phone-home-delivered.txt"), shipped);
-        foreach (var name in names)
+        foreach (var names in groups)
         {
             try
             {
-                using var asset = Microsoft.Maui.Storage.FileSystem
-                    .OpenAppPackageFileAsync("phone-home/" + name).GetAwaiter().GetResult();
-                using var bundled = new MemoryStream();
-                asset.CopyTo(bundled);
-                switch (files.Install(name, bundled.ToArray()))
+                var group = new List<(string, byte[])>();
+                foreach (var name in names)
                 {
-                    case PhoneHomeFiles.Outcome.Copied: copied++; break;
-                    case PhoneHomeFiles.Outcome.Updated: updated++; break;
-                    case PhoneHomeFiles.Outcome.KeptEdited:
-                        kept++;
-                        Android.Util.Log.Info(Tag, $"phone-home: {name} was edited on the phone, kept as it is");
-                        break;
+                    try
+                    {
+                        using var asset = Microsoft.Maui.Storage.FileSystem
+                            .OpenAppPackageFileAsync("phone-home/" + name).GetAwaiter().GetResult();
+                        using var bundled = new MemoryStream();
+                        asset.CopyTo(bundled);
+                        group.Add((name, bundled.ToArray()));
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        notBundled++;
+                    }
                 }
-            }
-            catch (FileNotFoundException)
-            {
-                notBundled++;
+                foreach (var outcome in files.Install(group.ToArray()))
+                    switch (outcome)
+                    {
+                        case PhoneHomeFiles.Outcome.Copied: copied++; break;
+                        case PhoneHomeFiles.Outcome.Updated: updated++; break;
+                        case PhoneHomeFiles.Outcome.KeptEdited or PhoneHomeFiles.Outcome.HeldBack: kept++; break;
+                    }
             }
             catch (Exception ex)
             {
-                Android.Util.Log.Error(Tag, $"phone-home: could not install {name}: {ex.Message}");
+                Android.Util.Log.Error(Tag, $"phone-home: could not install {string.Join(", ", names)}: {ex.Message}");
             }
         }
+        foreach (var notice in files.Notices) Android.Util.Log.Info(Tag, $"phone-home: {notice}");
+        HelperFiles = files;
 
         // stpkg launcher on PATH. Rewritten every start: it is two lines and owned by the app.
         try
@@ -360,7 +379,7 @@ public static class NodeRuntimeService
             }
         }
 
-        Android.Util.Log.Info(Tag, $"phone-home: files={names.Length} copied={copied} updated={updated} kept_edited={kept} not_bundled={notBundled}");
+        Android.Util.Log.Info(Tag, $"phone-home: files={groups.Sum(group => group.Length)} copied={copied} updated={updated} kept_edited={kept} not_bundled={notBundled}");
     }
 
     /// <summary>

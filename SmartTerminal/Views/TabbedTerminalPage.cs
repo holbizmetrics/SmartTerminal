@@ -282,6 +282,15 @@ public class TabbedTerminalPage : ContentPage
             terminal.WriteOutput?.Invoke(
                 $"\x1b[36m{title}\x1b[0m — {shell}\r\n" +
                 "\x1b[90mInline media: tcat <file.mmd|svg|png|mp3> (OSC 1338)\x1b[0m\r\n\r\n");
+#if ANDROID
+            if (NodeRuntimeService.HelperFiles is { Notices.Count: > 0 } helperFiles && terminal.WriteOutput != null)
+            {
+                foreach (var notice in helperFiles.Notices)
+                    terminal.WriteOutput.Invoke($"\x1b[33m[{notice}]\x1b[0m\r\n");
+                try { helperFiles.NoticesShown(); }
+                catch (Exception ex) { Android.Util.Log.Warn("SmartTerminal", $"notice not recorded, it will come again: {ex.Message}"); }
+            }
+#endif
             session.StartedUtc = DateTime.UtcNow;
             await pty.StartAsync(shell, rows, cols);
 

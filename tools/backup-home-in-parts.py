@@ -23,6 +23,15 @@ BATCH_NAMES = 60_000          # bytes of names per batch, so the phone's xargs s
 WAIT_SECONDS = int(os.environ.get("WAIT_SECONDS", 1500))
 RESTART_ADB = os.environ.get("RESTART_ADB") == "1"   # off by default: it cuts other adb users off
 END_MARK = "##LISTING-COMPLETE##"
+# `find | xargs` ends with the status of xargs, so a folder find could not read went missing without
+# a word and the backup called itself complete (Linux session's attack, 2026-12-29). When find fails
+# it now also hands xargs a file that does not exist, and the whole command fails. No `pipefail`:
+# not every phone's sh has it.
+FIND_FAILED = "/a-folder-could-not-be-read"
+
+
+def find_all(what):
+    return f"IFS= read -r top; {{ find \"$top\" {what} -print0 || printf \"{FIND_FAILED}\\0\"; }}"
 
 
 def repair_newlines(raw):
@@ -130,7 +139,7 @@ def list_phone(phone):
     tops = ask(phone, "find files/home -mindepth 1 -maxdepth 1 -print0")
     if tops is None:
         return None
-    listing, strange = {}, 0
+    listing, unsupported, broken_names = {}, 0, []
     form = "xargs -0 stat -c \"%s|%Y|%a|%F|%n\""
     names = [name for name in tops.split("\0") if name]
     for number, top in enumerate(names, 1):
@@ -138,22 +147,29 @@ def list_phone(phone):
             say(f"listing: folder {number} of {len(names)}, {len(listing)} entries so far")
         # the name goes in as data, never as part of the command
         # (`read`, because the phone's xargs has no -I; found on the real phone, 2026-12-29)
-        text = ask(phone, f"IFS= read -r top; find \"$top\" -print0 | {form}", top.encode("utf-8", "surrogateescape") + b"\n")
+        text = ask(phone, f"{find_all('')} | {form}", top.encode("utf-8", "surrogateescape") + b"\n")
         if text is None:
             return None
-        for line in text.splitlines():
+        previous = top
+        for line in text.split("\n")[:-1]:
             fields = line.split("|", 4)
             if len(fields) != 5 or not fields[0].isdigit():
-                strange += 1
+                broken_names.append(previous)      # this line is the rest of the name before it
                 continue
+            previous = fields[4]
             size, mtime, mode, kind, path = fields
             kind = "file" if kind.startswith("regular") else {"directory": "dir", "symbolic link": "link"}.get(kind)
             if kind is None:
-                strange += 1        # sockets and pipes cannot be backed up
+                unsupported += 1    # sockets and pipes cannot be backed up
                 continue
             listing[path.rstrip("/")] = (kind, int(size), int(mtime), int(mode, 8))
-    if strange:
-        say(f"note: {strange} entries cannot be backed up (sockets, pipes, or names with line breaks)")
+    if unsupported:
+        say(f"note: {unsupported} sockets or pipes cannot be backed up")
+    if broken_names:
+        for path in sorted(set(broken_names)):
+            say(f"a name with a line break in it, starting with: {path}")
+        say("Rename it on the phone, then start again. Such a name cannot be checked, so nothing is called complete.")
+        return None
     return listing
 
 
@@ -222,7 +238,7 @@ def phone_hashes(phone, listing, known):
                 known[(path, listing[path])] = target
     unknown = [p for p, w in listing.items() if w[0] == "file" and (p, w) not in known]
     for top in top_folders(unknown):
-        text = ask(phone, "IFS= read -r top; find \"$top\" -type f -print0 | xargs -0 sha256sum",
+        text = ask(phone, find_all("-type f") + " | xargs -0 sha256sum",
                    top.encode("utf-8", "surrogateescape") + b"\n")
         if text is None:
             return False

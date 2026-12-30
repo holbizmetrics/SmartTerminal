@@ -47,11 +47,16 @@ else
   # Sizes too, not only names: a name-only check passed a truncated file (Astra/Codex review
   # 2026-12-11). tools/backup-size-check.sh judges files whose size did not change meanwhile.
   # xargs, not `-exec ... {} +`: the phone's find failed with "Argument list too long" at 38,000 files (2026-12-29).
-  file_sizes() { adb_do shell "run-as $PACKAGE sh -c 'find files/home -type f -print0 | xargs -0 stat -c \"%s %n\"'" | tr -d '\r' | sort -k2; }
-  adb_do shell "run-as $PACKAGE find files/home" | tr -d '\r' | sed 's:/$::' | sort > "$LIST_BEFORE"
+  # A listing ends with LISTED only if find read EVERY folder; without it the listing is thrown away.
+  # Before, a folder find could not read was missing without a word (Linux session, 2026-12-29).
+  LISTED="##LISTING-COMPLETE##"
+  complete_only() { tr -d '\r' | awk -v end="$LISTED" '{ line[NR]=$0 } END { if (line[NR]==end) for (i=1;i<NR;i++) print line[i] }'; }
+  file_sizes() { adb_do shell "run-as $PACKAGE sh -c '{ find files/home -type f -print0 || printf \"/a-folder-could-not-be-read\\0\"; } | xargs -0 stat -c \"%s %n\" && echo \"$LISTED\"'" | complete_only | sort -k2; }
+  file_names() { adb_do shell "run-as $PACKAGE sh -c 'find files/home && echo \"$LISTED\"'" | complete_only | sed 's:/$::' | sort; }
+  file_names > "$LIST_BEFORE"
   file_sizes > "$SIZES_BEFORE"
   if [ ! -s "$LIST_BEFORE" ] || [ ! -s "$SIZES_BEFORE" ]; then
-    echo "STOP: could not list the files on the phone. Nothing was copied, nothing installed." >&2
+    echo "STOP: could not list every file on the phone (or a folder is unreadable). Nothing was copied, nothing installed." >&2
     exit 3
   fi
   adb_do exec-out run-as "$PACKAGE" tar -cf - files/home > "$BACKUP_FILE"
@@ -62,7 +67,7 @@ else
     exit 3
   fi
   tar -tf "$BACKUP_FILE" | sed 's:/$::' | sort > "$LIST_ARCHIVE"
-  adb_do shell "run-as $PACKAGE find files/home" | tr -d '\r' | sed 's:/$::' | sort > "$LIST_NOW"
+  file_names > "$LIST_NOW"
   file_sizes > "$SIZES_NOW"
   if [ ! -s "$LIST_NOW" ] || [ ! -s "$SIZES_NOW" ]; then
     echo "STOP: the phone could not be listed after the copy, so the backup cannot be judged: $BACKUP_FILE. Not installing." >&2
